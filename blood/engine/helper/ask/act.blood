@@ -64,6 +64,17 @@ fn shown(text: str, grows: bool) -> str {
     onset.core.strings.trim_end_set(text[..end], " \n").to_owned()
 }
 
+/// Whether a service may have this done, which `is_safe` does not know. `has_others`: an answer before has something of a
+/// page or a tool in it, which could steer the service. `names_grok`: the user spoke of Grok Bot.
+fn may_do(sentence: str, has_others: bool, names_grok: bool) -> bool {
+    match onset.engine.helper.ask.facts.understand(sentence) {
+        // Nothing brings them back.
+        .Some(.ForgetAll) | .Some(.Forget(_)) => false
+        .Some(.Keep(_)) => !has_others
+        _ => !has_others || names_grok || onset.engine.helper.ask.hand_over.for_grok_bot(sentence) is .None
+    }
+}
+
 /// Whether a sentence only shows what is the user's own, or adds something on this Mac that the card shows at once and
 /// Undo takes away. Nothing of it sends or opens anything.
 fn is_safe(sentence: str, today: i64) -> bool {

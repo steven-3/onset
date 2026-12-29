@@ -1293,8 +1293,9 @@ pub fn answers_consent(service: &str, own: OwnSearch, search: Option<&str>) -> S
              the pages that it finds. \
              Only when the question is about your day, {service} also gets the titles and times of \
              your events and reminders for the next two weeks and the titles of waiting threads, and then nothing is searched. \
-             A follow-up also sends the earlier questions and answers of its card, and once one of them \
-             was about your day, those titles and times again. When you let Buddy see the window in front, \
+             The questions of the last two hours go along with their answers, and so does what you told Buddy \
+             to remember. What Buddy did on your Mac or said about your day goes along only when you go on with \
+             it, and once it was about your day, those titles and times go again. When you let Buddy see the window in front, \
              a question about your screen also sends the text of that window, and then nothing is searched."
         );
     }
@@ -1322,8 +1323,9 @@ pub fn answers_consent(service: &str, own: OwnSearch, search: Option<&str>) -> S
         "{gets} \
          Only when the question is about your day, it also gets the titles and times of your events \
          and reminders for the next two weeks and the titles of waiting threads{not_then}. \
-         A follow-up also sends the earlier questions and answers of its card, and once one of them was \
-         about your day, those titles and times again. When you let Buddy see the window in front, \
+         The questions of the last two hours go along with their answers, and so does what you told Buddy \
+         to remember. What Buddy did on your Mac or said about your day goes along only when you go on with \
+         it, and once it was about your day, those titles and times go again. When you let Buddy see the window in front, \
          a question about your screen also sends the text of that window{not_searched}."
     )
 }

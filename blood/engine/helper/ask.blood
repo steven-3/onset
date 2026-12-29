@@ -84,7 +84,7 @@ pub enum Done {
     ShotRefused
     ShotFailed
     /// `sources` are the addresses that the answer cites.
-    Answered { id: u64, answer: str, sources: Vec<str> = [], searched: onset.engine.runtime.Searched = .No }
+    Answered { id: u64, answer: str, sources: Vec<str> = [], searched: onset.engine.runtime.Searched = .No, tool: str = "" }
     NotAnswered { id: u64, why: onset.engine.runtime.NoAnswer }
     /// How the volume was, and how it is. None where Onset cannot change it.
     Turned { before: Option<onset.engine.helper.ask.mac.Volume>, now: Option<onset.engine.helper.ask.mac.Volume> }
@@ -113,7 +113,7 @@ priv struct Card {
 }
 
 /// The question a service is asked now.
-priv struct Asking { can_act: bool = false, id: u64, words: str, question: str, whole: str, service: str, is_about_the_day: bool, is_about_the_window: bool, is_private: bool, look: Option<Look> = .None, rewrite: Option<onset.engine.helper.ask.rewrite.Rewriting> = .None, is_for_the_brief: bool = false }
+priv struct Asking { can_act: bool = false, id: u64, words: str, question: str, whole: str, service: str, is_about_the_day: bool, is_about_the_window: bool, is_private: bool, tool: str = "", look: Option<Look> = .None, rewrite: Option<onset.engine.helper.ask.rewrite.Rewriting> = .None, is_for_the_brief: bool = false }
 
 /// Something that is looked up now, and no service is asked.
 priv struct Look { subject: onset.engine.helper.ask.look.Subject, zone: onset.engine.helper.agenda.Zone }
@@ -126,6 +126,10 @@ struct Earlier {
     is_about_the_day: bool = false
     /// One of them took the day or messages of threads along, so its answer may repeat them.
     is_private: bool = false
+    /// The server whose tools gave something for one of them. That goes to no search and to no other server.
+    tool: str = ""
+    /// One of the answers has something that stands on a page or came from a tool.
+    is_of_others: bool = false
     /// One of them was about the window in front. What follows may be too.
     is_about_the_window: bool = false
     /// What the card shows, or needs to know before it can.
@@ -183,8 +187,8 @@ struct Next { words: str, how: Forced }
 
 @derive(Copy, Eq)
 enum Forced {
-    /// The sentence of the service, for the rules. `is_careful`: see `act.is_safe`.
-    Act { is_careful: bool }
+    /// The sentence of the service, for the rules. `is_careful`: see `act.is_safe`. The others: see `act.may_do`.
+    Act { is_careful: bool, has_others: bool, names_grok: bool }
     /// The question once more, with the window or with the day.
     Seeing { window: bool, day: bool }
 }
@@ -556,11 +560,11 @@ fn onset.engine.helper.Desk.ask_service(mut d: onset.engine.helper.Desk, words: 
     // The question is about something else than the text.
     d.ask.earlier.rewrite = .None
     let is_new = onset.engine.helper.ask.question.stands_alone(words)
-    if d.ask.earlier.is_private && is_new && !onset.engine.helper.ask.question.is_about_the_day(words) { d.ask.earlier = Earlier {} }
+    if (d.ask.earlier.is_private || !d.ask.earlier.tool.is_empty()) && is_new && !onset.engine.helper.ask.question.is_about_the_day(words) { d.ask.earlier = Earlier {} }
     if d.ask.earlier.exchanges.is_empty() || !d.ask.earlier.is_private {
         // Also what was said before this card.
         let along = d.ask.past.along(name, !is_new, now)
-        if !along.exchanges.is_empty() { d.ask.earlier = Earlier { exchanges: along.exchanges, service: name.clone(), is_private: along.is_private, is_about_the_day: d.ask.earlier.is_about_the_day || along.is_of_the_day, is_about_the_window: d.ask.earlier.is_about_the_window || along.is_of_the_window } }
+        if !along.exchanges.is_empty() { d.ask.earlier = Earlier { exchanges: along.exchanges, service: name.clone(), is_private: along.is_private, tool: along.tool.clone(), is_of_others: along.is_of_others, is_about_the_day: d.ask.earlier.is_about_the_day || along.is_of_the_day, is_about_the_window: d.ask.earlier.is_about_the_window || along.is_of_the_window } }
     }
     let is_seen = needs_window || d.ask.earlier.is_about_the_window || onset.engine.helper.ask.window.is_asked_about(words, !d.ask.earlier.exchanges.is_empty())
     if is_seen && !d.agenda.choice.read_window && (!d.ask.has_offered_window || needs_window) {
@@ -577,10 +581,11 @@ fn onset.engine.helper.Desk.ask_service(mut d: onset.engine.helper.Desk, words: 
     // Other people wrote the titles of the day and the messages of threads. They could steer a search and
     // carry the rest out with it, so whatever takes them along is asked without one.
     let is_private = is_about_the_day || window || d.ask.earlier.is_private
-    let asked = onset.engine.helper.ask.question.ask(words, d.ask.earlier.exchanges, today, window, d.acts(is_private, window, is_about_the_day), zone, now)
-    let search: Option<onset.engine.helper.ask.question.Search> = if is_private { .None } else { .Some(onset.engine.helper.ask.question.search_for(asked, words, d.ask.earlier.exchanges)) }
+    let tool = d.ask.earlier.tool.clone()
+    let asked = onset.engine.helper.ask.question.ask(words, d.ask.earlier.exchanges, today, window, d.acts(is_private || !tool.is_empty(), window, is_about_the_day), zone, now)
+    let search: Option<onset.engine.helper.ask.question.Search> = if is_private { .None } else { .Some(onset.engine.helper.ask.question.Search { only_tool: tool.clone(), ..onset.engine.helper.ask.question.search_for(asked, words, d.ask.earlier.exchanges) }) }
     d.ask.asked += 1
-    d.ask.asking = .Some(Asking { can_act: true, ..asking(d.ask.asked, words, name, is_about_the_day, window, is_private) })
+    d.ask.asking = .Some(Asking { can_act: true, tool, ..asking(d.ask.asked, words, name, is_about_the_day, window, is_private) })
     d.ask.card = .Some(Card { alert: card(.Asking, onset.core.copy.ask_service(name), ""), until: .None })
     .Ask { id: d.ask.asked, system: asked.system.clone(), user: asked.user.clone(), search, window }
 }
@@ -600,9 +605,12 @@ priv fn onset.engine.helper.Desk.acts(d: onset.engine.helper.Desk, is_private: b
 priv fn onset.engine.helper.Desk.goes_on(mut d: onset.engine.helper.Desk, asked: Asking, answer: str, has_searched: bool) -> bool {
     if !asked.can_act { return false }
     let .Some(act) = onset.engine.helper.ask.act.read(answer) else { return false }
+    let names_grok = onset.core.chars.lowercase(asked.words).contains("grok") || d.ask.earlier.exchanges.any({ it => onset.core.chars.lowercase(it.question).contains("grok") })
+    let has_others = d.ask.earlier.is_of_others
+    if asked.is_private && d.ask.keeping.take() is .Some(it) { d.ask.keeping = .Some(Keeping { is_private: true, ..it }) }
     d.ask.next = .Some(match act {
         // The pages of a search are of other people too.
-        .Say(sentence) => Next { words: sentence, how: .Act { is_careful: asked.is_private || has_searched } }
+        .Say(sentence) => Next { words: sentence, how: .Act { is_careful: asked.is_private || has_searched || !asked.tool.is_empty(), has_others, names_grok } }
         .SeeWindow => if asked.is_about_the_window { return false } else { Next { words: asked.words.clone(), how: .Seeing { window: true, day: asked.is_about_the_day } } }
         .SeeDay => if asked.is_about_the_day { return false } else { Next { words: asked.words.clone(), how: .Seeing { window: asked.is_about_the_window, day: true } } }
     })
@@ -648,7 +656,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     d.ask.close()
     if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
     if d.ask.forced is .Some(.Seeing { .. }) { return d.ask_service(words, service, earlier, zone, now) }
-    if d.ask.forced is .Some(.Act { is_careful }) && (if is_careful { !onset.engine.helper.ask.act.is_safe(words, zone.day(now)) } else { opens_a_page(words) }) { return d.ask_service(words, service, earlier, zone, now) }
+    if d.ask.forced is .Some(.Act { is_careful, has_others, names_grok }) && (if is_careful { !onset.engine.helper.ask.act.is_safe(words, zone.day(now)) } else { opens_a_page(words) || !onset.engine.helper.ask.act.may_do(words, has_others, names_grok) }) { return d.ask_service(words, service, earlier, zone, now) }
     if has_rung && is_heard(words) { return .Nothing }
     if unfinished is .Some(before) && now < before.until && d.finish(before.wish, words, zone, now) is .Some(order) { return order }
     // "Ask Grok Bot to check": what, only the service knows from what was said before.
@@ -670,7 +678,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
         d.ask.earlier = earlier
         return .Nothing
     }
-    if wish is .Question && onset.engine.helper.ask.facts.understand(words) is .Some(of_fact) {
+    if wish is .Question && onset.engine.helper.ask.facts.understand(words) is .Some(of_fact) && !(of_fact is .Keep(_) && service is .Some(_) && d.ask.forced is .None && onset.engine.helper.ask.facts.is_for_a_day(words)) {
         d.ask.show(d.fact_card(of_fact), now)
         return .Nothing
     }
@@ -895,9 +903,10 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
                 card(.Failed, onset.core.copy.ask_failed(asked.service), onset.core.copy.ASK_TRY_AGAIN)
             }
         }
-        .Answered { id, answer, sources, searched } => {
+        .Answered { id, answer, sources, searched, tool } => {
             let .Some(asked) = d.ask.answered(id) else { return }
-            if d.goes_on(asked, answer, !(searched is .No) || !sources.is_empty()) { return }
+            let has_searched = !(searched is .No) || !sources.is_empty()
+            if d.goes_on(asked, answer, has_searched) { return }
             let taken = if asked.can_act { onset.engine.helper.ask.board.take(answer) } else { onset.engine.helper.ask.board.Taken { text: answer.clone(), board: .None } }
             let text = onset.engine.helper.ask.question.shown(onset.engine.helper.ask.sources.without_links(if asked.can_act { onset.engine.helper.ask.act.shown(taken.text, false) } else { taken.text.clone() }, false))
             if text.is_empty() {
@@ -911,6 +920,8 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
                 d.ask.earlier.subject = .None
                 d.ask.earlier.is_about_the_day = asked.is_about_the_day
                 d.ask.earlier.is_private = asked.is_private
+                d.ask.earlier.tool = if tool.is_empty() { asked.tool.clone() } else { tool.clone() }
+                if has_searched { d.ask.earlier.is_of_others = true }
                 d.ask.earlier.is_about_the_window = asked.is_about_the_window
                 pages = onset.engine.helper.ask.sources.of(sources)
                 // The user should not take it for something that was looked up.

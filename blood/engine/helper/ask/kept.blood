@@ -57,7 +57,8 @@ priv fn name_of(order: Order) -> Option<str> {
 }
 
 /// A talk under way. With `is_saved` it goes into the file, and otherwise only into `past`.
-struct Keeping { talk: Kept, is_saved: bool }
+/// `is_private`: the service had something of the user's own when it asked for what was done.
+struct Keeping { talk: Kept, is_saved: bool, is_private: bool = false }
 
 /// Before `talked`. Answers with the talk before it, when that never came to an end.
 pub fn onset.engine.helper.Desk.keep_words(mut d: onset.engine.helper.Desk, words: str, choice: onset.core.settings.HelperSettings, now: u64) -> Option<Kept> {
@@ -83,28 +84,32 @@ pub fn onset.engine.helper.Desk.kept(mut d: onset.engine.helper.Desk) -> Option<
     // The first card of a live chat only says that he listens.
     if d.ask.card is .Some(card) && !(card.until is .None && card.alert.title == onset.core.copy.CHAT_OPEN) {
         let alert = card.alert.clone()
-        d.ask.remember(it.talk, alert)
+        d.ask.remember(it.talk, alert, it.is_private)
         it.talk.card = .Some(KeptCard { mark: alert.mark, title: alert.title, what: alert.what, line: alert.line, rows: alert.rows, sources: [page.url.clone() for page in card.sources] })
     }
     if it.is_saved { .Some(it.talk) } else { .None }
 }
 
 /// For the questions that follow.
-priv fn Ask.remember(mut a: Ask, talk: Kept, alert: onset.engine.helper.Alert) {
+priv fn Ask.remember(mut a: Ask, talk: Kept, alert: onset.engine.helper.Alert, was_private: bool) {
     // The text of the user stays with its card, and a card about a thread has its own.
     if a.earlier.rewrite is .Some(_) || a.last_number > 0 || alert.mark is .Hint | .Failed | .Off { return }
     // Not even the question about what was dictated goes to a service.
     if a.earlier.subject is .Some(.Dictations(_)) { return }
     let show: Option<onset.engine.helper.ask.show.Show> = if a.card is .Some(card) { card.show.clone() } else { .None }
-    let is_of_the_day = a.earlier.is_about_the_day || show is .Some(.Agenda(_)) | .Some(.Brief(_)) || alert.mark is .List
+    let is_of_the_day = a.earlier.is_about_the_day || show is .Some(.Agenda(_)) | .Some(.Brief(_)) || (alert.mark is .List && alert.title != onset.core.copy.FACTS)
+    // What Onset did itself went to nobody, but for the weather, pictures and places, which have nothing of the user's own.
+    let is_known = talk.service is .Some(_) || show is .Some(.Weather(_)) | .Some(.Pictures(_)) | .Some(.Map(_))
     let answer = if a.earlier.subject is .Some(.Shot { .. }) | .Some(.Mac(_)) { onset.engine.helper.ask.past.ONLY_HERE.clone() } else if alert.mark is .Answer { if show is .Some(.Board(it)) { "${alert.line} (${onset.engine.helper.ask.board.words(it)})" } else { alert.line.clone() } } else { onset.engine.helper.ask.past.said(alert) }
     a.past.add(onset.engine.helper.ask.past.Talk {
         exchange: onset.engine.helper.ask.question.Exchange { question: onset.engine.helper.ask.question.asked_words(talk.words), answer }
         at: talk.at
-        service: if alert.mark is .Answer { (talk.service ?? "").clone() } else { "" }
+        service: (talk.service ?? "").clone()
         // The name of a reminder that was there already may be of somebody else.
-        is_private: a.earlier.is_private || is_of_the_day || a.made is .Some(.Changed { .. })
+        is_private: was_private || !is_known || a.earlier.is_private || is_of_the_day || a.made is .Some(.Changed { .. })
         is_of_the_day
         is_of_the_window: a.earlier.is_about_the_window
+        tool: a.earlier.tool.clone()
+        is_of_others: a.earlier.is_of_others
     })
 }

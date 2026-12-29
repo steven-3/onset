@@ -1271,7 +1271,7 @@ pub fn chat_open_about(shortcut: str) -> str { "Talk, or type below. Press $shor
 /// the name of the connected web search, which takes its place.
 pub fn answers_consent(service: str, own: onset.core.provider.OwnSearch, search: Option<str>) -> str {
     if search is .Some(name) {
-        return "$service gets the words of your question and the time. When something has to be looked up, $name gets a few search words for it, and $service the pages that it finds. Only when the question is about your day, $service also gets the titles and times of your events and reminders for the next two weeks and the titles of waiting threads, and then nothing is searched. A follow-up also sends the earlier questions and answers of its card, and once one of them was about your day, those titles and times again. When you let Buddy see the window in front, a question about your screen also sends the text of that window, and then nothing is searched."
+        return "$service gets the words of your question and the time. When something has to be looked up, $name gets a few search words for it, and $service the pages that it finds. Only when the question is about your day, $service also gets the titles and times of your events and reminders for the next two weeks and the titles of waiting threads, and then nothing is searched. The questions of the last two hours go along with their answers, and so does what you told Buddy to remember. What Buddy did on your Mac or said about your day goes along only when you go on with it, and once it was about your day, those titles and times go again. When you let Buddy see the window in front, a question about your screen also sends the text of that window, and then nothing is searched."
     }
     let gets = match own {
         .No => "$service gets the words of your question and the time. It cannot search the web."
@@ -1280,7 +1280,7 @@ pub fn answers_consent(service: str, own: onset.core.provider.OwnSearch, search:
     }
     let not_then = if own == .No { "" } else { ", and then it may not search" }
     let not_searched = if own == .No { "" } else { ", and then nothing is searched" }
-    "$gets Only when the question is about your day, it also gets the titles and times of your events and reminders for the next two weeks and the titles of waiting threads$not_then. A follow-up also sends the earlier questions and answers of its card, and once one of them was about your day, those titles and times again. When you let Buddy see the window in front, a question about your screen also sends the text of that window$not_searched."
+    "$gets Only when the question is about your day, it also gets the titles and times of your events and reminders for the next two weeks and the titles of waiting threads$not_then. The questions of the last two hours go along with their answers, and so does what you told Buddy to remember. What Buddy did on your Mac or said about your day goes along only when you go on with it, and once it was about your day, those titles and times go again. When you let Buddy see the window in front, a question about your screen also sends the text of that window$not_searched."
 }
 
 pub fn ask_service(_service: str) -> str { ASK_THINKING.clone() }

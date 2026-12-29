@@ -87,7 +87,7 @@ pub fn call(e: onset.engine.runtime.Engine, what: str, input: [u8], parts: onset
         "answer" => to.give<onset.engine.helper.ask.Done, onset.core.error.InflectError>(try {
             let it: Question = read(input)?
             match e.answer(it.system, it.user, it.search, it.window, { => onset.ffi.mac.is_awaited(it.desk, it.id) }, { offer => { let _ = parts.say(Part.Asks(offer.clone())) } }, { text => { let _ = parts.say(Part.Text(text.clone())) } }) {
-                .Ok(made) => .Answered { id: it.id, answer: made.text.clone(), sources: made.sources.clone(), searched: made.searched }
+                .Ok(made) => .Answered { id: it.id, answer: made.text.clone(), sources: made.sources.clone(), searched: made.searched, tool: made.tool.clone() }
                 .Err(why) => .NotAnswered { id: it.id, why }
             }
         })

@@ -24,6 +24,9 @@ struct Talk {
     is_private: bool = false
     is_of_the_day: bool = false
     is_of_the_window: bool = false
+    /// The server whose tools gave something for it.
+    tool: str = ""
+    is_of_others: bool = false
 }
 
 struct Past { talks: Vec<Talk> = [] }
@@ -39,18 +42,37 @@ fn Past.has_just_answered(p: Past, now: u64) -> bool {
 }
 
 /// What goes with the next question.
-struct Along { exchanges: Vec<onset.engine.helper.ask.question.Exchange> = [], is_private: bool = false, is_of_the_day: bool = false, is_of_the_window: bool = false }
+struct Along { exchanges: Vec<onset.engine.helper.ask.question.Exchange> = [], is_private: bool = false, is_of_the_day: bool = false, is_of_the_window: bool = false, tool: str = "", is_of_others: bool = false }
 
 /// `leans`: the words need the talk before them. A talk about something of the user's own goes along only when it is the
-/// last one, so that a question about the world stays one that may be looked up.
+/// last one, with those right before it that this service answered, and what a tool gave only when the last one is of
+/// that tool too. So a question about the world stays one that may be looked up.
 fn Past.along(p: Past, service: str, leans: bool, now: u64) -> Along {
     let known = [it.clone() for it in p.talks if now.saturating_sub(it.at) < TWO_HOURS && (it.service.is_empty() || it.service == service)]
     if known.is_empty() { return Along {} }
     let last = known[known.len() - 1].clone()
-    let takes_private = leans && last.is_private
-    let exchanges = onset.engine.helper.ask.question.latest([it.exchange.clone() for it in known if takes_private || !it.is_private])
+    let tool = if leans && !last.is_private { last.tool.clone() } else { "" }
+    // Where the private talks begin that go along.
+    let from = known.len()
+    if leans && last.is_private {
+        from -= 1
+        while from > 0 && known[from - 1].is_private && !known[from - 1].service.is_empty() { from -= 1 }
+    }
+    let taken: Vec<Talk> = []
+    for i in 0..known.len() {
+        let it: Talk = known[i].clone()
+        if it.is_private { if i < from { continue } } else if !it.tool.is_empty() && it.tool != tool { continue }
+        taken.push(it)
+    }
     let is_near = leans && now.saturating_sub(last.at) < STILL_ABOUT_IT
-    Along { exchanges, is_private: takes_private, is_of_the_day: is_near && last.is_of_the_day, is_of_the_window: is_near && last.is_of_the_window }
+    Along {
+        exchanges: onset.engine.helper.ask.question.latest([it.exchange.clone() for it in taken])
+        is_private: from < known.len()
+        is_of_the_day: is_near && last.is_of_the_day
+        is_of_the_window: is_near && last.is_of_the_window
+        tool
+        is_of_others: taken.any({ it => it.is_of_others })
+    }
 }
 
 /// The words of a card.

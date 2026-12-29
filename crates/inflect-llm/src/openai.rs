@@ -293,7 +293,10 @@ impl LlmProvider for OpenAiCompatibleProvider {
             saw_valid_chunk = true;
             if let Some(usage) = chunk.usage {
                 prompt_tokens = usage.prompt_tokens.or(prompt_tokens);
-                completion_tokens = usage.completion_tokens.or(completion_tokens);
+                // With thoughts in them they are no measure of the text.
+                if !self.always_thinks() {
+                    completion_tokens = usage.completion_tokens.or(completion_tokens);
+                }
             }
 
             for choice in chunk.choices {

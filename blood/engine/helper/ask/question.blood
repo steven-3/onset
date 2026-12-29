@@ -199,6 +199,8 @@ pub struct Search {
     pub reads: str
     /// That question. `with_results` adds what was found.
     pub message: str
+    /// The id of the server whose tools may be used, and then nothing is searched. "" for all.
+    pub only_tool: str = ""
 }
 
 /// For a question that takes nothing of the user's day and of their threads along. `asked` is what `ask` made of it.

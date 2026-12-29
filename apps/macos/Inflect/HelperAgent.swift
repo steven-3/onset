@@ -638,12 +638,12 @@ final class HelperAgent {
     }
 
     func did(_ done: FfiTalkDone) {
-        if case .answered(_, _, _, let searched) = done {
+        if case .answered(_, _, _, let searched, _) = done {
             switch searched {
             case .found: searchKey = .fine
             case .badKey: searchKey = .refused
             case .noCredit: searchKey = .noCredit
-            case .no, .failed, .tool: break
+            case .no, .failed, .itself, .tool: break
             }
         }
         desk.talkDone(done: done, now: Self.now)

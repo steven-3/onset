@@ -2416,6 +2416,8 @@ public enum FfiSearched: String, Hashable, Sendable, Codable {
     case badKey = "BadKey"
     case noCredit = "NoCredit"
     case failed = "Failed"
+    /// The service searched by itself, and said so.
+    case itself = "Itself"
     /// A tool of the user was asked.
     case tool = "Tool"
 }
@@ -2436,7 +2438,7 @@ public enum FfiTalkDone: Hashable, Sendable {
     case shotRefused
     case shotFailed
     /// `sources` are the addresses that the answer cites, as the service gave them. Only `FfiThreadsView.sources` may be shown.
-    case answered(id: UInt64, answer: String, sources: [String] = [], searched: FfiSearched = .no)
+    case answered(id: UInt64, answer: String, sources: [String] = [], searched: FfiSearched = .no, tool: String = "")
     case notAnswered(id: UInt64, why: FfiNoAnswer)
     /// Nil where the volume cannot be changed.
     case turned(before: FfiVolume?, now: FfiVolume?)
@@ -2464,7 +2466,7 @@ extension FfiTalkDone: Decodable {
         case "ShotCancelled": self = .shotCancelled
         case "ShotRefused": self = .shotRefused
         case "ShotFailed": self = .shotFailed
-        case "Answered": self = .answered(id: try it.field("id"), answer: try it.field("answer"), sources: try it.field("sources"), searched: try it.field("searched"))
+        case "Answered": self = .answered(id: try it.field("id"), answer: try it.field("answer"), sources: try it.field("sources"), searched: try it.field("searched"), tool: try it.field("tool"))
         case "NotAnswered": self = .notAnswered(id: try it.field("id"), why: try it.field("why"))
         case "Turned": self = .turned(before: try it.maybe("before"), now: try it.maybe("now"))
         case "Played": self = .played(try it.field("0"))
@@ -2493,7 +2495,7 @@ extension FfiTalkDone: Encodable {
         case .shotCancelled: try encoder.plain("ShotCancelled")
         case .shotRefused: try encoder.plain("ShotRefused")
         case .shotFailed: try encoder.plain("ShotFailed")
-        case let .answered(id, answer, sources, searched): try encoder.variant("Answered") { try $0.put("id", id); try $0.put("answer", answer); try $0.put("sources", sources); try $0.put("searched", searched) }
+        case let .answered(id, answer, sources, searched, tool): try encoder.variant("Answered") { try $0.put("id", id); try $0.put("answer", answer); try $0.put("sources", sources); try $0.put("searched", searched); try $0.put("tool", tool) }
         case let .notAnswered(id, why): try encoder.variant("NotAnswered") { try $0.put("id", id); try $0.put("why", why) }
         case let .turned(before, now): try encoder.variant("Turned") { try $0.put("before", before); try $0.put("now", now) }
         case .played(let it): try encoder.variant("Played") { try $0.put("0", it) }

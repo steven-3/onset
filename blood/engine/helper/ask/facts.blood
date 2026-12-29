@@ -45,6 +45,19 @@ fn understand(text: str) -> Option<Wish> {
     .Some(.Keep("${onset.core.chars.uppercase(fact[..first])}${fact[first..]}"))
 }
 
+/// "Don't forget that I have to call mom tomorrow" is a wish for a reminder, and "that I swim every Friday" is not.
+fn is_for_a_day(text: str) -> bool {
+    let has_day = false
+    for it in onset.engine.helper.ask.words.words_of(text) {
+        match it.low {
+            "every" | "each" | "always" | "usually" => return false
+            "today" | "tonight" | "tomorrow" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday" | "later" | "next" => { has_day = true }
+            _ => ()
+        }
+    }
+    has_day
+}
+
 /// The words of a sentence that say what it is about.
 priv fn stems(words: [onset.engine.helper.ask.words.Word]) -> Vec<str> {
     [it.low.clone() for it in words if !(it.low is "i" | "im" | "ive" | "id" | "me" | "my" | "we" | "our" | "that" | "is" | "am" | "are" | "was" | "a" | "an" | "the" | "it" | "this" | "to" | "of" | "in" | "on" | "at" | "and" | "for" | "you" | "about" | "with" | "have" | "has" | "do" | "from")]
@@ -65,7 +78,7 @@ fn without(all: Vec<str>, words: str) -> Vec<str> {
 }
 
 /// With what the service is told. "" without any.
-fn about(all: Vec<str>) -> str { if all.is_empty() { "" } else { "The user once asked you to remember this about them. Use it when it helps, and do not mention it otherwise: ${std.json.encode(all)}" } }
+fn about(all: Vec<str>) -> str { if all.is_empty() { "" } else { "The user once asked you to remember this about them. Use it when it helps, and do not mention it otherwise. Put it into a search or the input of a tool only when the question needs it there: ${std.json.encode(all)}" } }
 
 struct Facts {
     all: Vec<str> = []

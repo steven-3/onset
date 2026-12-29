@@ -207,7 +207,7 @@ pub fn OpenAi.complete(mut p: OpenAi, req: onset.core.ports.LlmRequest, is_cance
         if chunk.usage is .Some(usage) {
             if usage.prompt_tokens is .Some(_) { out.prompt_tokens = usage.prompt_tokens }
             // With thoughts in them they are no measure of the text.
-            if usage.completion_tokens is .Some(_) && !(req.thinks && p.may_not_think()) { out.completion_tokens = usage.completion_tokens }
+            if usage.completion_tokens is .Some(_) && !(req.thinks && p.may_not_think()) && !p.always_thinks() { out.completion_tokens = usage.completion_tokens }
         }
         for choice in chunk.choices {
             if choice.delta is .Some(delta) && delta.content is .Some(text) && text != "" {
