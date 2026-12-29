@@ -382,17 +382,58 @@ public struct FfiSong: Hashable, Sendable, Codable {
     public var track: String
     /// There is no link to come any more.
     public var isLookedUp: Bool
-    public init(title: String, by: String = "", app: String = "", track: String = "", isLookedUp: Bool = false) {
-        (self.title, self.by, self.app, self.track, self.isLookedUp) = (title, by, app, track, isLookedUp)
+    /// How many that fit were the wrong ones.
+    public var skips: UInt64
+    public init(title: String, by: String = "", app: String = "", track: String = "", isLookedUp: Bool = false, skips: UInt64 = 0) {
+        (self.title, self.by, self.app, self.track, self.isLookedUp, self.skips) = (title, by, app, track, isLookedUp, skips)
     }
 }
 
 /// Where a window goes.
-public enum FfiWindowPlace: String, Sendable, Codable, CaseIterable { case center = "Center", left = "Left", right = "Right", top = "Top", bottom = "Bottom", full = "Full" }
+public enum FfiWindowPlace: Hashable, Sendable {
+    case center, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight, full, nextScreen
+    /// About as wide as it is, with sides like these.
+    case ratio(wide: UInt64, high: UInt64)
+    case size(wide: UInt64, high: UInt64)
+    case scale(percent: UInt64)
+    /// Where the last one was before.
+    case back
+
+    static let plain: [String: FfiWindowPlace] = [
+        "Center": .center, "Left": .left, "Right": .right, "Top": .top, "Bottom": .bottom, "TopLeft": .topLeft, "TopRight": .topRight,
+        "BottomLeft": .bottomLeft, "BottomRight": .bottomRight, "Full": .full, "NextScreen": .nextScreen, "Back": .back,
+    ]
+}
+
+extension FfiWindowPlace: Codable {
+    public init(from decoder: Decoder) throws {
+        let it = try Variant(from: decoder)
+        switch it.name {
+        case "Ratio": self = .ratio(wide: try it.field("wide"), high: try it.field("high"))
+        case "Size": self = .size(wide: try it.field("wide"), high: try it.field("high"))
+        case "Scale": self = .scale(percent: try it.field("percent"))
+        default:
+            guard let place = Self.plain[it.name] else { throw it.unknown }
+            self = place
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .ratio(wide, high): try encoder.variant("Ratio") { try $0.put("wide", wide); try $0.put("high", high) }
+        case let .size(wide, high): try encoder.variant("Size") { try $0.put("wide", wide); try $0.put("high", high) }
+        case .scale(let percent): try encoder.variant("Scale") { try $0.put("percent", percent) }
+        default: try encoder.plain(Self.plain.first { $0.value == self }?.key ?? "Center")
+        }
+    }
+}
 
 public enum FfiArranged: Hashable, Sendable {
-    case done(to: FfiWindowPlace, app: String)
+    /// The size is what the window has now.
+    case done(to: FfiWindowPlace, app: String, wide: UInt64, high: UInt64)
     case noWindow
+    case oneScreen
+    case notOpen(app: String)
     case failed(app: String)
 }
 
@@ -400,8 +441,10 @@ extension FfiArranged: Decodable {
     public init(from decoder: Decoder) throws {
         let it = try Variant(from: decoder)
         switch it.name {
-        case "Done": self = .done(to: try it.field("to"), app: try it.field("app"))
+        case "Done": self = .done(to: try it.field("to"), app: try it.field("app"), wide: try it.field("wide"), high: try it.field("high"))
         case "NoWindow": self = .noWindow
+        case "OneScreen": self = .oneScreen
+        case "NotOpen": self = .notOpen(app: try it.field("app"))
         case "Failed": self = .failed(app: try it.field("app"))
         default: throw it.unknown
         }
@@ -411,8 +454,10 @@ extension FfiArranged: Decodable {
 extension FfiArranged: Encodable {
     public func encode(to encoder: Encoder) throws {
         switch self {
-        case let .done(to, app): try encoder.variant("Done") { try $0.put("to", to); try $0.put("app", app) }
+        case let .done(to, app, wide, high): try encoder.variant("Done") { try $0.put("to", to); try $0.put("app", app); try $0.put("wide", wide); try $0.put("high", high) }
         case .noWindow: try encoder.plain("NoWindow")
+        case .oneScreen: try encoder.plain("OneScreen")
+        case .notOpen(let app): try encoder.variant("NotOpen") { try $0.put("app", app) }
         case .failed(let app): try encoder.variant("Failed") { try $0.put("app", app) }
         }
     }

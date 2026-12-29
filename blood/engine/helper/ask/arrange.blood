@@ -1,16 +1,41 @@
-/// "Can you put it in the center of the screen?": moves the window in front. The shell does it with the permission that
+/// "Can you put it in the center of the screen?" and "make it 16 by 9": moves and resizes the window in front. The shell does it with the permission that
 /// Onset has for pasting. An order has to be the whole sentence, as in `wish`.
 namespace onset.engine.helper.ask.arrange
 
 @derive(std.Json, Copy, Eq)
-pub enum Spot { Center, Left, Right, Top, Bottom, Full }
+pub enum Spot {
+    Center
+    Left
+    Right
+    Top
+    Bottom
+    TopLeft
+    TopRight
+    BottomLeft
+    BottomRight
+    Full
+    /// The same shape on the next screen.
+    NextScreen
+    /// About as wide as it is, with sides like these.
+    Ratio { wide: u64, high: u64 }
+    /// In points.
+    Size { wide: u64, high: u64 }
+    /// Of the size it has, in percent.
+    Scale { percent: u64 }
+    /// Where the last one that Buddy moved was before.
+    Back
+}
 
-/// What came of it. `app` is the one whose window it is.
+/// What came of it. `app` is the one whose window it is, and the size is what it has now.
 @derive(std.Json, Eq)
 pub enum Arranged {
-    Done { to: Spot, app: str }
+    Done { to: Spot, app: str, wide: u64, high: u64 }
     /// The app in front has none, or it fills a screen of its own.
     NoWindow
+    /// There is only one.
+    OneScreen
+    /// No app that runs has this name.
+    NotOpen { app: str }
     /// The window does not let itself be moved there.
     Failed { app: str }
 }
@@ -42,30 +67,131 @@ priv fn are(words: [onset.engine.helper.ask.words.Word], pattern: str) -> bool {
     pattern.ends_with(" SCREEN?") && onset.engine.helper.ask.words.are(words, [whole(pattern[..pattern.len() - 8].clone())])
 }
 
+priv const CORNER: str = "in|to|on|onto|at|into the|my? NAME corner|quarter? SCREEN?"
+priv const NEXT: [str; 2] = [
+    "VERB IT to|on|onto the|my? other|next|second screen|display|monitor"
+    "VERB IT over? to|on|onto the? other_one"
+]
+priv const BIGGER: [str; 3] = ["make IT a_bit|a_little|a_little_bit|slightly|much|a_lot|way? bigger|larger", "enlarge IT", "bigger|larger"]
+priv const SMALLER: [str; 3] = ["make IT a_bit|a_little|a_little_bit|slightly|much|a_lot|way? smaller", "shrink IT", "smaller"]
+priv const HALVED: str = "make IT half the|its? size|as_big"
+priv const DOUBLED: str = "make IT twice|double as_big|the_size|its_size|as_large?"
+priv const SIZED: str = "make|resize|size|set|change|turn|put|get|have IT to|into|in|at|a|an|be? a|an?"
+priv const BIGGER_FIRST: str = "make IT a_bit|a_little|a_little_bit|slightly|much|a_lot|way? bigger|larger"
+priv const SMALLER_FIRST: str = "make IT a_bit|a_little|a_little_bit|slightly|much|a_lot|way? smaller"
+priv const SIZE_AFTER: str = "and|to|like|maybe|so|as|say|in? like|to|about|around|its|a|at?"
+priv const SQUARE: str = "make|resize IT to|into|a? a? square"
+/// Behind the order: "make it 16 by 9 though".
+priv const TAIL: [str; 1] = ["though|instead|again|exactly|aspect|ratio|format|pixels|points|px|in_size|shape|then|actually"]
+/// "A 16 by 9 window", and not "center the window".
+priv const WHOSE: str = "the|my|this|that|front|current"
+
 fn understand(text: str) -> Option<Spot> {
     let all = onset.engine.helper.ask.words.words_of(text)
     let range = onset.engine.helper.ask.wish.core(all)
     if range.from >= range.to || onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
-    let words = all[range.from..range.to]
+    let from = onset.engine.helper.ask.words.follows(all[range.from..range.to], 0, "no|but|and|like|hmm? like|i_meant|rather|instead?") ?? 0
+    let to = range.to
+    while to > range.from + from + 1 && onset.engine.helper.ask.words.are(all[to - 1..to], TAIL) { to -= 1 }
+    // "Aspect ratio" is two words.
+    while to > range.from + from + 2 && onset.engine.helper.ask.words.are(all[to - 2..to], TAIL) { to -= 2 }
+    while to > range.from + from + 1 && onset.engine.helper.ask.words.are(all[to - 1..to], TAIL) { to -= 1 }
+    if to > range.from + from + 3 && all[to - 1].low == "window" && onset.engine.helper.ask.words.follows(all, to - 2, WHOSE) is .None { to -= 1 }
+    let words = all[range.from + from..to]
     for pattern in CENTER { if are(words, pattern) { return .Some(.Center) } }
     for pattern in FULL { if are(words, pattern) { return .Some(.Full) } }
+    for pattern in NEXT { if are(words, pattern) { return .Some(.NextScreen) } }
+    for (name, spot) in [("top|upper left", Spot.TopLeft), ("top|upper right", Spot.TopRight), ("bottom|lower left", Spot.BottomLeft), ("bottom|lower right", Spot.BottomRight)] { if are(words, "VERB IT ${CORNER.replace("NAME", name)}") { return .Some(spot) } }
     for (name, spot) in [("left", Spot.Left), ("right", Spot.Right), ("top|upper", Spot.Top), ("bottom|lower", Spot.Bottom)] {
         if are(words, "VERB IT ${SIDE.replace("NAME", name)}") || are(words, HALF.replace("NAME", name)) { return .Some(spot) }
+    }
+    if are(words, HALVED) { return .Some(.Scale { percent: 50 }) }
+    if are(words, DOUBLED) { return .Some(.Scale { percent: 200 }) }
+    let is_much = onset.engine.helper.ask.words.has(words, "much") || onset.engine.helper.ask.words.has(words, "lot") || onset.engine.helper.ask.words.has(words, "way")
+    let is_little = onset.engine.helper.ask.words.has(words, "bit") || onset.engine.helper.ask.words.has(words, "little") || onset.engine.helper.ask.words.has(words, "slightly")
+    for pattern in BIGGER { if are(words, pattern) { return .Some(.Scale { percent: if is_much { 160 } else if is_little { 110 } else { 125 } }) } }
+    for pattern in SMALLER { if are(words, pattern) { return .Some(.Scale { percent: if is_much { 60 } else if is_little { 90 } else { 80 } }) } }
+    if are(words, SQUARE) { return .Some(.Ratio { wide: 1, high: 1 }) }
+    // "Make it a little bigger, like 16 by 9"
+    let start = onset.engine.helper.ask.words.furthest(words, 0, [whole("$BIGGER_FIRST $SIZE_AFTER"), whole("$SMALLER_FIRST $SIZE_AFTER"), whole(SIZED)])?
+    of_sides(words, start)
+}
+
+/// "Center Spotify" and "put the Spotify window on the left half". The shell knows which apps there are, so words that
+/// say something else before a place, such as "the text", are left out here.
+fn of_an_app(text: str) -> Option<(Spot, str)> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let first = onset.engine.helper.ask.wish.core(words).from
+    let verb = onset.engine.helper.ask.words.follows(words, first, "center|centre|maximize|maximise|make|resize|VERB".replace("VERB", VERB))?
+    let start = onset.engine.helper.ask.words.follows(words, verb, "the|my?") ?? verb
+    let to = start
+    while to < words.len() && to < start + 3 {
+        if is_no_app(words[to].low) { break }
+        to += 1
+        let end = onset.engine.helper.ask.words.follows(words, to, "window|app?") ?? to
+        let rest = onset.engine.helper.ask.words.written(words[end..])
+        let mark = if onset.core.strings.ends_with_any(words[words.len() - 1].written, "?") { "?" } else { "" }
+        if understand("${onset.engine.helper.ask.words.written(words[..verb])} it $rest$mark") is .Some(spot) && !(spot is .Scale { .. }) { return .Some((spot, onset.engine.helper.ask.words.written(words[start..to]))) }
     }
     .None
 }
 
+priv fn is_no_app(word: str) -> bool {
+    match word {
+        "it" | "that" | "this" | "them" | "me" | "us" | "him" | "her" | "window" | "app" | "text" | "font" | "image" | "picture" | "title" | "everything" | "a" | "an" | "in" | "on" | "to" | "of" | "at" | "by" | "square" | "full" | "bigger" | "smaller" | "card" | "volume" => true
+        _ => false
+    }
+}
+
+/// "16 by 9", "16:9", "sixteen by nine" and "1280 x 720". Small numbers are a shape, and large ones a size.
+priv fn of_sides(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Spot> {
+    let sides: Option<(u64, u64)> = .None
+    if from + 1 == words.len() {
+        for sign in [":", "x", "×", "/"] {
+            let low = words[from].low
+            if std.text.find_sub_in(low, 0, low.len(), sign) is .Some(at) && side(low[..at]) is .Some(wide) && side(low[at + sign.len()..]) is .Some(high) { sides = .Some((wide, high)) }
+        }
+    } else if spoken(words, from) is .Some((wide, middle)) && onset.engine.helper.ask.words.follows(words, middle, "by|x|×") is .Some(next) && spoken(words, next) is .Some((high, end)) && end == words.len() { sides = .Some((wide, high)) }
+    let (wide, high) = sides?
+    // The recognizer hears "16" as "60", and nobody has a window like that.
+    if wide == 60 && high is 9 | 10 { return .Some(.Ratio { wide: 16, high }) }
+    if wide == 0 || high == 0 { return .None }
+    // "16 by 10" and "9 by 19.5" are shapes that people name, and nothing is five times as wide as it is high.
+    if wide <= 50 && high <= 50 && wide <= high * 5 && high <= wide * 5 { return .Some(.Ratio { wide, high }) }
+    if wide >= 200 && high >= 150 && wide <= 10_000 && high <= 10_000 { return .Some(.Size { wide, high }) }
+    .None
+}
+
+priv fn side(text: str) -> Option<u64> { onset.engine.helper.ask.words.natural(text.replace(",", "")) }
+
+priv fn spoken(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<(u64, u64)> {
+    if side(onset.engine.helper.ask.words.at(words, from).to_owned()) is .Some(value) { return .Some((value, from + 1)) }
+    let it = onset.engine.helper.ask.words.number(words, from)?
+    if it.value < 0 { .None } else { .Some((it.value.to_u64(), it.end)) }
+}
+
 fn card(it: Arranged) -> onset.engine.helper.Alert {
     match it {
-        .Done { to, app } => onset.engine.helper.ask.card(.Finished, match to {
-            .Center => onset.core.copy.WINDOW_CENTER
-            .Left => onset.core.copy.WINDOW_LEFT
-            .Right => onset.core.copy.WINDOW_RIGHT
-            .Top => onset.core.copy.WINDOW_TOP
-            .Bottom => onset.core.copy.WINDOW_BOTTOM
-            .Full => onset.core.copy.WINDOW_FULL
-        }, onset.engine.helper.tidy(app, 60))
+        .Done { to, app, wide, high } => {
+            let title: str = match to {
+                .Center => onset.core.copy.WINDOW_CENTER
+                .Left => onset.core.copy.WINDOW_LEFT
+                .Right => onset.core.copy.WINDOW_RIGHT
+                .Top => onset.core.copy.WINDOW_TOP
+                .Bottom => onset.core.copy.WINDOW_BOTTOM
+                .TopLeft | .TopRight | .BottomLeft | .BottomRight => onset.core.copy.WINDOW_CORNER
+                .Full => onset.core.copy.WINDOW_FULL
+                .NextScreen => onset.core.copy.WINDOW_NEXT_SCREEN
+                .Ratio { wide: w, high: h } => "$w:$h"
+                .Size { .. } => onset.core.copy.WINDOW_RESIZED
+                .Scale { percent } => if percent > 100 { onset.core.copy.WINDOW_BIGGER } else { onset.core.copy.WINDOW_SMALLER }
+                .Back => onset.core.copy.WINDOW_BACK
+            }
+            onset.engine.helper.ask.card(.Finished, title, onset.core.copy.window_size(onset.engine.helper.tidy(app, 60), wide, high))
+        }
         .NoWindow => onset.engine.helper.ask.card(.Hint, onset.core.copy.WINDOW_NONE, onset.core.copy.WINDOW_NONE_ABOUT)
+        .OneScreen => onset.engine.helper.ask.card(.Hint, onset.core.copy.WINDOW_ONE_SCREEN, "")
+        .NotOpen { app } => onset.engine.helper.ask.card(.Hint, onset.core.copy.window_not_open(onset.engine.helper.tidy(app, 60)), "")
         .Failed { app } => onset.engine.helper.ask.card(.Failed, onset.core.copy.window_failed(onset.engine.helper.tidy(app, 60)), "")
     }
 }

@@ -264,8 +264,8 @@ enum DesignTokens {
         static let buddyDot: CGFloat = 3
         static let buddyGlow: CGFloat = 36
         static let buddyGrid: CGFloat = 48
-        static let alertWidth: CGFloat = 472
-        static let alertWide: CGFloat = 528
+        static let alertWidth: CGFloat = 528
+        static let alertWide: CGFloat = 600
         static let alertRow: CGFloat = 18
         static let alertButton: CGFloat = 28
         static let alertWhenGap: CGFloat = 12

@@ -618,7 +618,7 @@ final class HelperAgent {
             }
         case .play(let play): Task { [weak self, mac] in self?.did(.played(await mac.play(play))) }
         case .playSong(let song): playSong(song, words)
-        case .arrange(let to): Task { [weak self, mac] in self?.did(.arranged(await mac.arrange(to))) }
+        case .arrange(let to, let app): Task { [weak self, mac] in self?.did(.arranged(await mac.arrange(to, of: app))) }
         case .look(let id, let of): look(id, of: of)
         case .readSelection: readSelection(words)
         // Only a click gives it, see `replaceSelection`.

@@ -642,9 +642,9 @@ final class MacSample: MacSource {
         return .done(play: .play, title: song.title, by: "Ada Example")
     }
     private(set) var spots: [FfiWindowPlace] = []
-    func arrange(_ to: FfiWindowPlace) async -> FfiArranged {
+    func arrange(_ to: FfiWindowPlace, of app: String) async -> FfiArranged {
         spots.append(to)
-        return .done(to: to, app: "Made-up")
+        return .done(to: to, app: "Made-up", wide: 1280, high: 720)
     }
 }
 

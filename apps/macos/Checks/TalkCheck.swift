@@ -540,9 +540,9 @@ extension Behavior {
         let sample = HelperSample()
         sample.say(question)
         let thinking = sample.view().alert!
-        let first = "About 384,000 kilometres away on average. Light takes a little over a second to travel from the surface of the Moon to us here on Earth. The exact distance changes throughout the month because the Moon follows an elliptical orbit around the Earth and moves closer to us and then farther away again."
+        let first = "About 384,000 kilometres away on average. Light takes a little over a second to travel from the surface of the Moon to us here on Earth. The exact distance changes throughout the month because the Moon follows an elliptical orbit around the Earth and moves closer to us and then farther away again. At its closest it is about 363,000 kilometres away, and at its farthest about 405,000. When a full Moon falls on the closest point, it looks a little larger and brighter than usual, which many people call a supermoon. A radio signal to the Moon and back takes about two and a half seconds, which is why the talks with the astronauts had those short pauses."
         // Longer than a card takes, so its last sentence goes.
-        let long = first + " The astronauts of Apollo needed about three days for the journey, while a car at motorway speed would need more than five months without a single stop, and an ordinary airliner, if it could fly there at all, would still need around eighteen days to cover all of that distance."
+        let long = first + " The astronauts of Apollo needed about three days for the journey, while a car at motorway speed would need more than five months without a single stop, and an ordinary airliner, if it could fly there at all, would still need around eighteen days to cover all of that distance, without any time to refuel or to change the crew on the way there, and nobody on board would have much to look at during those long days in between."
         sample.say(question, { .answered(id: $0, answer: long) })
         let reply = sample.view().alert!
         precondition(reply.line == first)
@@ -567,7 +567,7 @@ extension Behavior {
             pill.receive(.statusChanged(.ready))
             pill.tell(thinking, question: question)
             precondition(view.accessibilityLabel() == "Thinking…" && view.accessibilityValue() as? String == question)
-            for count in [5, 14, 42, 58, 139, reply.line.count, 495, 499, 503, 507, 511, 515] {
+            for count in [5, 14, 42, 58, 139, 320, 480, reply.line.count, 975, 979, 983, 987, 991, 995] {
                 var next = reply
                 next.line = String(long.prefix(count))
                 next.step = .nothing

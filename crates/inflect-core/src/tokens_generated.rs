@@ -222,8 +222,8 @@ pub mod bar {
     pub const BUDDY_DOT: f32 = 3.0;
     pub const BUDDY_GLOW: f32 = 36.0;
     pub const BUDDY_GRID: f32 = 48.0;
-    pub const ALERT_WIDTH: f32 = 472.0;
-    pub const ALERT_WIDE: f32 = 528.0;
+    pub const ALERT_WIDTH: f32 = 528.0;
+    pub const ALERT_WIDE: f32 = 600.0;
     pub const ALERT_ROW: f32 = 18.0;
     pub const ALERT_BUTTON: f32 = 28.0;
     pub const ALERT_WHEN_GAP: f32 = 12.0;

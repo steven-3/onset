@@ -494,6 +494,13 @@ const WORDS: &[(&str, &str)] = words![
     WINDOW_TOP
     WINDOW_BOTTOM
     WINDOW_FULL
+    WINDOW_CORNER
+    WINDOW_NEXT_SCREEN
+    WINDOW_ONE_SCREEN
+    WINDOW_RESIZED
+    WINDOW_BIGGER
+    WINDOW_SMALLER
+    WINDOW_BACK
     WINDOW_NONE
     WINDOW_NONE_ABOUT
     ASKED_NOTHING
@@ -615,6 +622,8 @@ const WORDS: &[(&str, &str)] = words![
     CHANGE_FAILED
     CHANGE_WHICH_ABOUT
     BRIEF_NO_CALENDAR
+    BRIEF_COMING
+    BRIEF_NO_WEATHER
     BRIEF_NO_REMINDERS
 ];
 const SOURCE: &str = include_str!("../../../../crates/inflect-core/src/copy.rs");
@@ -793,6 +802,8 @@ fn say(s: &Say) -> Option<String> {
         "music_failed" => copy::music_failed(text),
         "music_searched" => copy::music_searched(text),
         "window_failed" => copy::window_failed(text),
+        "window_not_open" => copy::window_not_open(text),
+        "window_size" => copy::window_size(text, s.number % 5000, s.number % 3000),
         "asked_at" => copy::asked_at(text, s.number % 9, s.number % 60),
         "asked_only" => copy::asked_only(s.number % 6),
         "ask_latest" => copy::ask_latest(text),

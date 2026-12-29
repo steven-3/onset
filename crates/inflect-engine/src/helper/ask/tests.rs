@@ -583,13 +583,13 @@ fn an_answer_is_plain_text_and_only_for_the_question_that_waits() {
 
 #[test]
 fn a_long_answer_ends_with_a_sentence() {
-    let long = "The moon is about 384,000 kilometres away. ".repeat(20);
+    let long = "The moon is about 384,000 kilometres away. ".repeat(40);
     let shown = question::shown(&long);
     assert!(
-        shown.ends_with("away.") && shown.chars().count() <= 520,
+        shown.ends_with("away.") && shown.chars().count() <= 1_000,
         "{shown}"
     );
-    assert!(question::shown(&"word ".repeat(200)).ends_with('…'));
+    assert!(question::shown(&"word ".repeat(400)).ends_with('…'));
 }
 
 #[test]

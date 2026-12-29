@@ -2624,7 +2624,8 @@ public enum FfiTalkOrder: Hashable, Sendable {
     case play(FfiPlay)
     /// For Spotify without a link, `FfiHelperDesk.findTrack` comes first.
     case playSong(FfiSong)
-    case arrange(to: FfiWindowPlace)
+    /// Without `app` the window in front.
+    case arrange(to: FfiWindowPlace, app: String)
     /// For `Engine.look`, and its `id` comes back with what was found.
     case look(id: UInt64, of: FfiLook)
     /// For `FfiEngine.selection`, and `FfiHelperDesk.takeSelection` gets what it finds.
@@ -2654,7 +2655,7 @@ extension FfiTalkOrder: Decodable {
         case "Turn": self = .turn(try it.field("0"))
         case "Play": self = .play(try it.field("0"))
         case "PlaySong": self = .playSong(try it.field("0"))
-        case "Arrange": self = .arrange(to: try it.field("to"))
+        case "Arrange": self = .arrange(to: try it.field("to"), app: try it.maybe("app") ?? "")
         case "Look": self = .look(id: try it.field("id"), of: try it.field("of"))
         case "ReadSelection": self = .readSelection
         case "Replace": self = .replace(place: try it.field("place"), old: try it.field("old"), text: try it.field("text"))

@@ -207,7 +207,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | The Mac | "How much battery do I have left?", "How full is my disk?", "How is my Mac doing?" | See The Mac itself |
 | Volume | "Turn it up", "A bit quieter", "Set the volume to 40%", "Mute", "Undo that" | The card shows the volume as it is then |
 | Music | "Pause the music", "Play", "Next song", "Play Looking Back on Spotify" | In Music or Spotify, see The Mac itself |
-| The window in front | "Put it in the center of the screen", "left half", "make it full screen" | It moves, see The Mac itself |
+| The window in front | "Put it in the center of the screen", "left half", "make it 16 by 9", "make it bigger", "move it to my other screen", "undo that" | It moves, see The Mac itself |
 | What was asked | "What was the first question I asked you?", "What have I asked you today?" | From memory, by rules. A pause of 30 minutes begins a new talk |
 | Threads | "What are my agents doing", "is Codex done", "did the login thread finish", "what did it do", "tell it to also run the tests" | See Threads by voice |
 | Selected text | "Rewrite this nicer", "make this shorter", "fix the grammar", "translate this to Spanish" | The card shows the new text. Replace puts it in place of the selection, Copy takes it along. See The selected text |
@@ -355,8 +355,9 @@ An example is the flight server of [HasData](https://docs.hasdata.com/), `https:
 **The brief.** `ask/brief.blood` puts the day on one card: the date, what to leave for, the weather, the events and the reminders that are due, or overdue since yesterday, and the threads that wait. Rules do it, and no service gets any of it.
 
 - The first event of today that is somewhere else is what to leave for. "Leave by 9:20" is said only when Calendar knows the travel time. Otherwise the card names the place and when it starts. A call is no place.
+- The place is cut to its first part: an address can have a terminal, a level and a zip code. Below a day with at most four rows stand the next three events of the seven days after it, such as a flight.
 - Up to seven rows of the day and two threads. What does not fit is counted. A click opens the event, the reminder or the thread. What is not connected is said in a last line, but only when the user asked.
-- The weather is there only when a place was named before. The card does not wait for it: it comes in when Open-Meteo has answered, and trouble with it is not worth a word.
+- The weather is there only when a place was named before, and until then a last line says how. The card does not wait for it: it comes in when Open-Meteo has answered, and trouble with it is not worth a word.
 - With `helper.brief` it comes by itself, once from 5:00 to 12:00, when somebody uses the Mac and the screen is free. A day without anything has no brief. It comes back once after a dictation that covered it, and its menu turns it off. `HelperTold` remembers it as a number, so a new start does not show it twice.
 
 **Showing things.** Some questions are answered better with something to look at. Rules decide which, without a model, and only where `wish.understand` says that the words are a question. In doubt it stays one for the service. What the card shows is one value (`Show`, `ask/show.blood`), which goes to the shell beside the alert in `View.show`. `ShowCard.swift` lays it out and draws it, with a file for each kind. The alert says the same in short, and VoiceOver reads all of it. Such a card stays 6 seconds longer than its words need.
@@ -440,7 +441,7 @@ Not proven: a real voice, and a History of years.
 - **Why macOS asks.** Another app can be controlled only with the user's permission. macOS asks once for each of the two, at the first such order and at no other time. Nothing else in Onset needs it. The entitlement is `com.apple.security.automation.apple-events`.
 - Only an app that runs is asked, so none starts by itself. The one that plays is meant. Buddy reads whether it plays before and after, with the title and the artist for the card. "Pause" with nothing playing does nothing and says so.
 - The scripts are fixed. What the user said reaches one only as an argument (`on run argv`), and never as a part of it.
-- For a minute after Buddy started music, "positive", "it's a positive thing" and "pardon me" pause it: that is what the recognizer makes of "pause it".
+- For five minutes after Buddy started music, "positive", "it's a positive thing", "pardon me" and single words such as "Ross" pause it: that is what the recognizer makes of "pause" and "pause it".
 
 **One song** (`ask/song.blood`, `MusicApps.play`). The app that the user names, else the one that plays, runs or is installed.
 
@@ -448,7 +449,9 @@ Not proven: a real voice, and a History of years.
 - *Spotify* plays only a track whose id it is given. Its search for other programs needs an account for developers, and the free services that knew the ids have closed. So the service that answers questions looks for the page of the song, with its own search or the one that the user connected, and gets the name of the song and nothing else. Only an id from a real address at `open.spotify.com/track/`, after a search, is used.
 - Without an id, and when the library does not have the song, the app opens with the song in its search, and the card says that the user has to click it.
 
-**Moving a window** (`ask/arrange.blood`, `FrontWindow.swift`): to the center, to one half, or over the whole screen without the menu bar and the Dock. It uses the permission for Accessibility that Onset has for pasting. A window that fills a screen of its own stays there. The size is set before and after the place, because macOS holds back a window that would not fit.
+- "Wrong song", "it's called …" and "no, the one by …" within five minutes play another one. What was wrong is not taken again.
+
+**Moving a window** (`ask/arrange.blood`, `FrontWindow.swift`): to the center, a half, a corner, the next screen, or over the whole screen without the menu bar and the Dock. It also gets a shape ("16 by 9"), a size ("1280 by 720") or grows and shrinks. The card says the size that it has then, which can be less than what was asked for. A window whose smallest size does not allow the shape stays as it was. "Undo that" puts back the last one. It uses the permission for Accessibility that Onset has for pasting. A window that fills a screen of its own stays there. The size is set before and after the place, because macOS holds back a window that would not fit.
 
 Not proven: the real battery card on a MacBook, a change of the real volume, and everything with a real Music or Spotify, including the question of macOS. No check may touch the sound or the music of the person at the Mac. The script for Music was compiled against its dictionary. Spotify was not on the Mac where this was written.
 

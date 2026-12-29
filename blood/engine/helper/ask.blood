@@ -17,7 +17,7 @@ const SOON: u64 = 60 * 60 * 1000
 /// The bar is free for a moment before a recording shows, and again before its words come.
 const HEARD_MS: u64 = 2_000
 /// Until then a word that sounds like "pause it" is about the music that Buddy started.
-const MUSIC_JUST_BEGAN: u64 = 60 * 1000
+const MUSIC_JUST_BEGAN: u64 = 5 * 60 * 1000
 /// How long the answer to a question of Buddy may take.
 const UNFINISHED_MS: u64 = 60 * 1000
 
@@ -58,8 +58,12 @@ pub enum Order {
     Play(onset.engine.helper.ask.mac.Play)
     /// One song. Where Spotify is to play it and has no link yet, `Desk.find_track` comes first.
     PlaySong(onset.engine.helper.ask.song.Song)
-    /// Moves the window in front.
-    Arrange { to: onset.engine.helper.ask.arrange.Spot }
+    /// `app`: a window of this one, and not the one in front.
+    Arrange {
+        to: onset.engine.helper.ask.arrange.Spot
+        @std.Json(omit_empty)
+        app: str = ""
+    }
     /// Looks something up for a card, see `look`. `id` comes back with what was found.
     Look { id: u64, of: onset.engine.helper.ask.look.Fetch }
     /// The reminders that are not done, for `Desk.pick_reminder`. `asks`: macOS may ask the user for the permission.
@@ -165,6 +169,8 @@ enum Made {
     Volume(onset.engine.helper.ask.mac.Volume)
     /// Text in another app, which only that can take back.
     Text
+    /// The shell knows how it was.
+    Window
     /// A reminder of the user that was changed.
     Changed { id: str }
 }
@@ -254,6 +260,10 @@ struct Ask {
     finding: Option<onset.engine.helper.ask.song.Finding> = .None
     /// The link that was found for it.
     track: str = ""
+    /// The song that the shell plays now, and the one that it played.
+    playing: Option<onset.engine.helper.ask.song.Song> = .None
+    last_song: Option<onset.engine.helper.ask.song.Last> = .None
+    refused: Option<onset.engine.helper.ask.song.Refused> = .None
     /// When Buddy last made music play. A word that sounds like "pause it" is one for a while.
     played_at: Option<u64> = .None
     asked_before: onset.engine.helper.ask.asked.Log = onset.engine.helper.ask.asked.Log {}
@@ -733,6 +743,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
         d.ask.asked_before.add(words, now)
         // The recognizer hears "pause it" as "positive", and nobody says that to a song.
         if d.ask.played_at is .Some(at) && now.saturating_sub(at) < MUSIC_JUST_BEGAN && onset.engine.helper.ask.mac.sounds_like_pause(words) { return .Play(.Pause) }
+        if d.correct_song(words, service, zone, now) is .Some(order) { return order }
     }
     // "What session do I have open?" is about the window, and not about those that wait or work.
     if onset.engine.helper.ask.window.is_open_here(words) && service is .Some(_) { return d.ask_service(words, service, earlier, zone, now) }
@@ -763,7 +774,11 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
         }
     }
     if wish is .Question && onset.engine.helper.ask.arrange.understand(words) is .Some(to) { return .Arrange { to } }
-    if wish is .Question && onset.engine.helper.ask.song.understand(words, !is_said || service is .None) is .Some(song) { return d.play_song(song, words, service, zone) }
+    if wish is .Question && onset.engine.helper.ask.arrange.of_an_app(words) is .Some((to, app)) { return .Arrange { to, app } }
+    if wish is .Question && onset.engine.helper.ask.song.understand(words, !is_said || service is .None) is .Some(song) {
+        d.ask.refused = .None
+        return d.play_song(song, words, service, zone)
+    }
     if wish is .Question | .List(_) && onset.engine.helper.ask.brief.is_meant(words) { return d.brief_on_request(zone, now) }
     if wish is .Question && onset.engine.helper.ask.timer.understand(words) is .Some(of_timer) && d.timer_card(of_timer, zone, now) is .Some(alert) {
         d.ask.show(alert, now)
@@ -815,6 +830,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
                     nothing_to_undo()
                 }
                 .Some(.Changed { id }) => return d.take_back(id)
+                .Some(.Window) => return .Arrange { to: .Back }
                 .Some(.Text) => card(.Hint, onset.core.copy.REWRITE_UNDO, "")
                 .None => nothing_to_undo()
             }
@@ -977,7 +993,8 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
         .Answered { id, answer, sources, searched, tool } => {
             let .Some(asked) = d.ask.answered(id) else { return }
             if asked.is_for_a_song {
-                d.ask.go_on_with_song(asked.words, onset.engine.helper.ask.song.track_of(answer, sources, searched is .Found | .Itself))
+                let refused: Vec<str> = if d.ask.refused is .Some(it) { it.tracks.clone() } else { [] }
+                d.ask.go_on_with_song(asked.words, onset.engine.helper.ask.song.track_of(answer, sources, searched is .Found | .Itself, refused))
                 return
             }
             let has_searched = !(searched is .No) || !sources.is_empty()
@@ -1015,10 +1032,19 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
         }
         .Played(it) => {
             d.ask.finding = .None
+            let song = d.ask.playing.take()
+            // "Wrong song" after a pause is still about it, and after "next song" it is not.
+            if song is .Some(one) && it is .Done { .. } | .Searched { .. } {
+                let (title, by) = if it is .Done { title, by, .. } { (title.clone(), by.clone()) } else { ("", "") }
+                d.ask.last_song = .Some(onset.engine.helper.ask.song.Last { song: one.clone(), at: now, title, by })
+            } else if !(it is .Done { play, .. } && play is .Play | .Pause) { d.ask.last_song = .None }
             d.ask.played_at = if it is .Done { play, .. } && play != .Pause { .Some(now) } else { .None }
             onset.engine.helper.ask.mac.played(it)
         }
-        .Arranged(it) => onset.engine.helper.ask.arrange.card(it)
+        .Arranged(it) => {
+            if it is .Done { to, .. } && to != .Back { d.ask.made = .Some(.Window) }
+            onset.engine.helper.ask.arrange.card(it)
+        }
         .Looked { id, found } => {
             let .Some(asked) = d.ask.answered(id) else { return }
             let .Some(look) = asked.look else { return }

@@ -9,6 +9,11 @@ namespace onset.engine.helper.ask.brief
 const MOST_OF_THE_DAY: u64 = 7
 const MOST_THREADS: u64 = 2
 const PLACE_CHARS: u64 = 60
+/// A full day needs no more.
+const ROOM_FOR_MORE: u64 = 4
+const MOST_COMING: u64 = 3
+/// How far "coming up" looks.
+const DAYS_AHEAD: i64 = 7
 
 @derive(std.Json, Eq)
 pub struct Brief {
@@ -76,9 +81,28 @@ priv fn block(all: Vec<onset.engine.helper.ask.week.Event>, most: u64, label: st
     onset.engine.helper.ask.week.Day { name: "", number: "", is_today: false, label: label.clone(), events, note }
 }
 
+/// "Newark Liberty International Airport" of an address with a terminal, a level and a zip code.
+priv fn short_place(place: str) -> str {
+    for i in 3..place.len() { if place.byte(i) == ',' || place.byte(i) == '\n' { return onset.engine.helper.tidy(place[..i], PLACE_CHARS) } }
+    onset.engine.helper.tidy(place, PLACE_CHARS)
+}
+
+/// What to know today of the days after it: the next events, such as a flight on Saturday. Reminders have their day.
+priv fn coming(agenda: onset.engine.helper.agenda.Agenda, zone: onset.engine.helper.agenda.Zone, now: u64) -> Vec<onset.engine.helper.ask.week.Event> {
+    let all: Vec<onset.engine.helper.ask.week.Event> = []
+    let today = zone.day(now)
+    for one in agenda.listed(now, false) {
+        let day = zone.day(one.at)
+        if one.is_reminder || one.is_whole_day || day <= today || day > today + DAYS_AHEAD || all.len() == MOST_COMING { continue }
+        let weekday: str = onset.engine.helper.ask.when.WEEKDAYS[onset.engine.helper.ask.when.weekday(day).to_u64()]
+        all.push(onset.engine.helper.ask.week.Event { when: if day == today + 1 { "${onset.core.copy.ASK_TOMORROW} ${zone.clock(one.at)}" } else { "${weekday[..3]} ${zone.clock(one.at)}" }, title: one.title.clone(), id: one.id.clone(), is_reminder: false, is_whole_day: false })
+    }
+    all
+}
+
 /// The line under the date: where the user has to be first.
 fn leave(first: onset.engine.helper.agenda.Outing, zone: onset.engine.helper.agenda.Zone, now: u64) -> str {
-    let there = if first.place.is_empty() { first.title } else { onset.engine.helper.tidy(first.place, PLACE_CHARS) }
+    let there = if first.place.is_empty() { first.title } else { short_place(first.place) }
     if first.travel == 0 { return onset.core.copy.brief_first(there, zone.clock(first.start)) }
     let at = first.start.saturating_sub(first.travel)
     if at <= now { onset.core.copy.brief_leave_now(there) } else { onset.core.copy.brief_leave_by(there, zone.clock(at)) }
@@ -107,10 +131,13 @@ priv fn onset.engine.helper.Desk.make_brief(d: onset.engine.helper.Desk, it: Bri
     let has_something = !rows.is_empty()
     let days: Vec<onset.engine.helper.ask.week.Day> = []
     if !events.is_empty() { days.push(block(events, MOST_OF_THE_DAY, onset.core.copy.ASK_TODAY)) }
+    let ahead = coming(d.agenda, it.zone, now)
+    // A day with nothing in it is still no news by itself.
+    if events.len() <= ROOM_FOR_MORE && !ahead.is_empty() { days.push(block(ahead, MOST_COMING, onset.core.copy.BRIEF_COMING)) }
     if !threads.is_empty() { days.push(block(threads, MOST_THREADS, "")) }
     // Whoever left one of them out knows it. A free day is said only of what Buddy can see.
     let missing = if !d.agenda.choice.calendar || !d.agenda.is_read() { onset.core.copy.BRIEF_NO_CALENDAR } else if !d.agenda.choice.reminders { onset.core.copy.BRIEF_NO_REMINDERS } else { "" }
-    if !it.is_own && !missing.is_empty() { days.push(onset.engine.helper.ask.week.Day { name: "", number: "", is_today: false, label: "", events: [], note: missing }) }
+    if !it.is_own && !missing.is_empty() { days.push(onset.engine.helper.ask.week.Day { name: "", number: "", is_today: false, label: "", events: [], note: missing }) } else if d.agenda.choice.weather_place is .None { days.push(onset.engine.helper.ask.week.Day { name: "", number: "", is_today: false, label: "", events: [], note: onset.core.copy.BRIEF_NO_WEATHER.clone() }) }
     Made {
         alert: onset.engine.helper.Alert { rows: onset.engine.helper.ask.at_most(rows, onset.engine.helper.ask.ROWS), can_stop: it.is_own, ..onset.engine.helper.ask.card(.List, onset.engine.helper.ask.question.date_name(today), line) }
         show: Brief { weather: weather.clone(), agenda: onset.engine.helper.ask.week.Agenda { days } }

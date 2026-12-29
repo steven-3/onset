@@ -489,6 +489,13 @@ priv fn words() -> Vec<Word> {
         Word { name: "WINDOW_TOP", text: onset.core.copy.WINDOW_TOP.clone() },
         Word { name: "WINDOW_BOTTOM", text: onset.core.copy.WINDOW_BOTTOM.clone() },
         Word { name: "WINDOW_FULL", text: onset.core.copy.WINDOW_FULL.clone() },
+        Word { name: "WINDOW_CORNER", text: onset.core.copy.WINDOW_CORNER.clone() },
+        Word { name: "WINDOW_NEXT_SCREEN", text: onset.core.copy.WINDOW_NEXT_SCREEN.clone() },
+        Word { name: "WINDOW_ONE_SCREEN", text: onset.core.copy.WINDOW_ONE_SCREEN.clone() },
+        Word { name: "WINDOW_RESIZED", text: onset.core.copy.WINDOW_RESIZED.clone() },
+        Word { name: "WINDOW_BIGGER", text: onset.core.copy.WINDOW_BIGGER.clone() },
+        Word { name: "WINDOW_SMALLER", text: onset.core.copy.WINDOW_SMALLER.clone() },
+        Word { name: "WINDOW_BACK", text: onset.core.copy.WINDOW_BACK.clone() },
         Word { name: "WINDOW_NONE", text: onset.core.copy.WINDOW_NONE.clone() },
         Word { name: "WINDOW_NONE_ABOUT", text: onset.core.copy.WINDOW_NONE_ABOUT.clone() },
         Word { name: "ASKED_NOTHING", text: onset.core.copy.ASKED_NOTHING.clone() },
@@ -610,6 +617,8 @@ priv fn words() -> Vec<Word> {
         Word { name: "CHANGE_FAILED", text: onset.core.copy.CHANGE_FAILED.clone() },
         Word { name: "CHANGE_WHICH_ABOUT", text: onset.core.copy.CHANGE_WHICH_ABOUT.clone() },
         Word { name: "BRIEF_NO_CALENDAR", text: onset.core.copy.BRIEF_NO_CALENDAR.clone() },
+        Word { name: "BRIEF_COMING", text: onset.core.copy.BRIEF_COMING.clone() },
+        Word { name: "BRIEF_NO_WEATHER", text: onset.core.copy.BRIEF_NO_WEATHER.clone() },
         Word { name: "BRIEF_NO_REMINDERS", text: onset.core.copy.BRIEF_NO_REMINDERS.clone() },
     ]
 }
@@ -768,6 +777,8 @@ priv fn say(s: Say) -> Option<str> {
         "music_failed" => .Some(onset.core.copy.music_failed(s.text))
         "music_searched" => .Some(onset.core.copy.music_searched(s.text))
         "window_failed" => .Some(onset.core.copy.window_failed(s.text))
+        "window_not_open" => .Some(onset.core.copy.window_not_open(s.text))
+        "window_size" => .Some(onset.core.copy.window_size(s.text, s.number % 5000, s.number % 3000))
         "asked_at" => .Some(onset.core.copy.asked_at(s.text, s.number % 9, s.number % 60))
         "asked_only" => .Some(onset.core.copy.asked_only(s.number % 6))
         "ask_latest" => .Some(onset.core.copy.ask_latest(s.text))

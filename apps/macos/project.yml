@@ -54,6 +54,7 @@ targets:
         excludes: [generate-recording-sounds.py]
         buildPhase: resources
       - Checks/Walkthrough.swift
+      - Checks/Precondition.swift
       - Checks/Behavior.swift
       - Checks/AgendaCheck.swift
       - Checks/TalkCheck.swift

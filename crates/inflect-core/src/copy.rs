@@ -1590,6 +1590,13 @@ pub const WINDOW_RIGHT: &str = "On the right half";
 pub const WINDOW_TOP: &str = "On the top half";
 pub const WINDOW_BOTTOM: &str = "On the bottom half";
 pub const WINDOW_FULL: &str = "Fills the screen";
+pub const WINDOW_CORNER: &str = "In the corner";
+pub const WINDOW_NEXT_SCREEN: &str = "On the other screen";
+pub const WINDOW_ONE_SCREEN: &str = "Buddy sees only one screen";
+pub const WINDOW_RESIZED: &str = "New size";
+pub const WINDOW_BIGGER: &str = "Bigger";
+pub const WINDOW_SMALLER: &str = "Smaller";
+pub const WINDOW_BACK: &str = "Back as it was";
 pub const WINDOW_NONE: &str = "Buddy sees no window to move";
 pub const WINDOW_NONE_ABOUT: &str =
     "Click the window first. One that fills a screen of its own can’t be moved.";
@@ -1676,7 +1683,14 @@ pub fn music_searched(app: &str) -> String {
     format!("{app} has it in its search")
 }
 pub fn window_failed(app: &str) -> String {
-    format!("{app} doesn’t let its window move there")
+    format!("{app} doesn’t let its window do that")
+}
+pub fn window_not_open(app: &str) -> String {
+    format!("{app} isn’t open")
+}
+/// In points, as macOS counts.
+pub fn window_size(app: &str, wide: u64, high: u64) -> String {
+    format!("{app} · {wide} × {high}")
 }
 /// `number` of `count`, from 1.
 pub fn asked_at(clock: &str, number: u64, count: u64) -> String {
@@ -1975,6 +1989,9 @@ pub const CHANGE_WHICH_ABOUT: &str = "Click it, or say “the first one”.";
 // The brief of the day
 
 pub const BRIEF_NO_CALENDAR: &str = "Your calendar is not connected.";
+pub const BRIEF_COMING: &str = "Coming up";
+pub const BRIEF_NO_WEATHER: &str =
+    "Ask for the weather in your city once, and it is here every morning.";
 pub const BRIEF_NO_REMINDERS: &str = "Your reminders are not connected.";
 
 /// What the user has to go to first, where nobody knows how long the way is.

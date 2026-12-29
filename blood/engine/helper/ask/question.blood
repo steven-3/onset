@@ -7,8 +7,8 @@
 namespace onset.engine.helper.ask.question
 
 const QUESTION_CHARS: u64 = 1_000
-/// Seven lines of a card.
-const ANSWER_CHARS: u64 = 520
+/// About fifteen lines of a card.
+const ANSWER_CHARS: u64 = 1_000
 /// Of two weeks.
 const MOST_ITEMS: u64 = 60
 /// How much of a card a follow-up takes along.
@@ -16,7 +16,7 @@ const MOST_EARLIER: u64 = 8
 const EARLIER_CHARS: u64 = 8_000
 const RESULT_TITLE_CHARS: u64 = 120
 
-const INSTRUCTIONS: str = "You are Blood Buddy, the user's personal assistant on their Mac. The user spoke or typed a question. Give the answer first, then the one number, catch or next step that helps most. One to three short sentences are best, and never more than 70 words. Answer in the language of the question, in plain text only: no Markdown, no lists, no links, no greeting. The words come from speech recognition, so read a word that makes no sense as the one that sounds like it. Be as capable as a well-informed friend: work out sums, dates and comparisons, recommend one thing and say why, and give an estimate with 'about' rather than none. Where the user lives and how far they have to go is known only when they said it: for when to leave, say when to be there, and ask from where they go instead of making up a drive. When a question can mean two things, answer the likelier one. Ask back only when no useful answer is possible without it. People say 'can you' when they ask whether something is possible at all: 'Can you transfer hotel points to a bank?' and 'Can you freeze bread?' ask how the world works. Answer these from what you know, yes or no first, and say nothing about yourself. You cannot look anything up on the web. You cannot send, buy, delete or change anything. When the user clearly wants such a thing done, as in 'Send Kim an email', help with what you can, such as a text to send, and say in a few words what is left to do. When it is not possible for anybody, say that. Never make up a fact. When you are not sure, or it may have changed lately, say so in a few words after your best answer."
+const INSTRUCTIONS: str = "You are Blood Buddy, the user's personal assistant on their Mac. The user spoke or typed a question. Give the answer first, then the one number, catch or next step that helps most. One to three short sentences are best. Only a plan, a comparison or an explanation may be longer, and never more than 130 words. Answer in the language of the question, in plain text only: no Markdown, no lists, no links, no greeting. The words come from speech recognition, so read a word that makes no sense as the one that sounds like it. Be as capable as a well-informed friend: work out sums, dates and comparisons, recommend one thing and say why, and give an estimate with 'about' rather than none. Where the user lives and how far they have to go is known only when they said it: for when to leave, say when to be there, and ask from where they go instead of making up a drive. When a question can mean two things, answer the likelier one. Ask back only when no useful answer is possible without it. People say 'can you' when they ask whether something is possible at all: 'Can you transfer hotel points to a bank?' and 'Can you freeze bread?' ask how the world works. Answer these from what you know, yes or no first, and say nothing about yourself. You cannot look anything up on the web. You cannot send, buy, delete or change anything. When the user clearly wants such a thing done, as in 'Send Kim an email', help with what you can, such as a text to send, and say in a few words what is left to do. When it is not possible for anybody, say that. Never make up a fact. When you are not sure, or it may have changed lately, say so in a few words after your best answer."
 
 /// The sentence of `INSTRUCTIONS` that is not true for a service that can search.
 const CANNOT_SEARCH: str = "You cannot look anything up on the web."
@@ -24,6 +24,8 @@ const CAN_SEARCH: str = "You can search the web. Do it at once and without a wor
 
 /// Another one, which is not true with a tool that may.
 const CANNOT_ACT: str = "You cannot send, buy, delete or change anything."
+/// Where `act` says what Onset does for it.
+const ACTS_BY_LINE: str = "Onset can do for you what the forms after DO_THIS say, and nothing else can be sent, bought, deleted or changed. Never say that you cannot do one of those: write its line."
 const ACTS_WITH_TOOLS: str = "You can send, buy, delete or change something only with one of `tools`, and never say that you did it before a result says so."
 
 /// For one that cannot, and has to ask Onset with a line that `lookup` reads.
@@ -250,7 +252,7 @@ fn with_tools(message: str, used: [onset.mcp.line.Used]) -> str {
 /// The instructions for a question that tools of the user may help with. With them "You cannot look anything up" is not true.
 fn system_with_tools(system: str, tools: [onset.mcp.tool.Tool], has_used: bool) -> str {
     let all = if tools.is_empty() && !has_used { system.clone() } else { system.replace(CANNOT_SEARCH, "") }
-    if tools.any({ it => !it.only_reads }) { all = all.replace(CANNOT_ACT, ACTS_WITH_TOOLS) }
+    if tools.any({ it => !it.only_reads }) { all = all.replace(CANNOT_ACT, ACTS_WITH_TOOLS).replace(ACTS_BY_LINE, "$ACTS_BY_LINE $ACTS_WITH_TOOLS") }
     if has_used { all.push("\n\n$ABOUT_MESSAGE ${onset.mcp.line.ABOUT_RESULTS}") }
     if !has_used || !tools.is_empty() { all.push("\n\n${onset.mcp.line.about(tools)}") }
     all
@@ -271,7 +273,8 @@ fn asked_words(text: str) -> str { onset.engine.helper.tidy(text, QUESTION_CHARS
 /// A question with nothing beside it goes out as it is, any other as JSON.
 /// `takes_window`: `with_window` adds what it shows. `acts`: what the service may let Onset do, see `act`.
 fn ask(text: str, earlier: Vec<Exchange>, today: Option<Today>, takes_window: bool, acts: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Asked {
-    let system = "$INSTRUCTIONS${if acts.is_empty() { "" } else { "\n\n$acts" }}\n\n${today_is(zone, now)}"
+    let own = if acts.contains(onset.engine.helper.ask.act.DO) { INSTRUCTIONS.replace(CANNOT_ACT, ACTS_BY_LINE) } else { INSTRUCTIONS.clone() }
+    let system = "$own${if acts.is_empty() { "" } else { "\n\n$acts" }}\n\n${today_is(zone, now)}"
     let question = asked_words(text)
     if earlier.is_empty() && today is .None && !takes_window { return Asked { system, user: question } }
     let about = ABOUT_MESSAGE.clone()

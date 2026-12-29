@@ -20,6 +20,72 @@ pub struct Song {
     pub track: str = ""
     /// Its link was looked for, so there is no more to come.
     pub is_looked_up: bool = false
+    /// How many that fit were the wrong ones, for the library.
+    pub skips: u64 = 0
+}
+
+/// The song that Buddy played last, for "wrong song".
+struct Last { song: Song, at: u64, title: str, by: str }
+
+/// What the user turned down.
+struct Refused { name: str, tracks: Vec<str> = [] }
+
+/// "Wrong song" is about the one that began up to this long ago.
+priv const CAN_BE_WRONG: u64 = 5 * 60 * 1000
+priv const MOST_WORDS: u64 = 24
+
+priv const WRONG: [str; 6] = [
+    "wrong song|one|track|version"
+    "thats|this_is|that_is|its|it_is|you_played|you_picked the? wrong song|one|track|version"
+    "thats|that_is|its|it_is|this_is|thats_still not it|that|that_one|the_one|right|the_right_one|the_right_song|the_song|the_song_i_meant|the_one_i_meant|the_one_i_wanted|what_i_meant|what_i_wanted|what_i_asked_for"
+    "not that|this|the_right one|song|track|version"
+    "i didnt|did_not mean|want that|this one|song?"
+    "try|play|find|i_want|i_meant a|the? another|different|other one|song|version"
+]
+priv const NO: str = "no|nope|nah"
+/// What stands before the name of a song.
+priv const CALLED: [str; 3] = ["its|it_is|it_was|the_song_is|the_track_is|the_one|the_song|the_track|one|song called|named", "the_name|the_title|its_name is", "i meant|said"]
+/// These name one only after "no" or "wrong song".
+priv const MAYBE_CALLED: str = "its|it_is|it_was|its_the|play|i_want|i_wanted|try|find"
+priv const OF_SINGER: str = "its|play|i_meant|i_want|i_wanted|try? the_one|the_version|the_song|one|its? by|from"
+
+/// The song that is meant instead. None when the words are about something else.
+fn corrected(text: str, last: Last, now: u64) -> Option<Song> {
+    if now.saturating_sub(last.at) >= CAN_BE_WRONG { return .None }
+    let words = onset.engine.helper.ask.words.words_of(text)
+    if words.len() > MOST_WORDS { return .None }
+    let at: u64 = 0
+    let is_wrong = false
+    let says_no = false
+    loop {
+        if onset.engine.helper.ask.words.furthest(words, at, WRONG) is .Some(end) {
+            is_wrong = true
+            at = end
+        } else if onset.engine.helper.ask.words.follows(words, at, NO) is .Some(end) {
+            says_no = true
+            at = end
+        } else {
+            break
+        }
+    }
+    let again = Song { title: last.song.title.clone(), by: last.song.by.clone(), app: last.song.app.clone(), skips: last.song.skips + 1 }
+    let to = words.len()
+    if onset.engine.helper.ask.words.furthest(words, at, ["please|thanks|now|though|instead"]) is .Some(end) && end == to { to = at }
+    if at >= to { return if is_wrong { .Some(again) } else { .None } }
+    if onset.engine.helper.ask.words.follows(words, at, OF_SINGER) is .Some(end) && end < to && (is_wrong || says_no || end > at + 1) { return .Some(Song { by: without_app(words[end..to]), ..again }) }
+    let named = onset.engine.helper.ask.words.furthest(words, at, CALLED)
+    if named is .None && (is_wrong || says_no) { named = onset.engine.helper.ask.words.follows(words, at, MAYBE_CALLED) }
+    if named is .None && !is_wrong { return .None }
+    let from = named ?? at
+    if from >= to || is_other(words[from].low) { return if is_wrong { .Some(again) } else { .None } }
+    let singer: Option<u64> = .None
+    for i in from..to { if i > from && i + 1 < to && words[i].low == "by" { singer = .Some(i) } }
+    .Some(Song { title: without_app(words[from..singer ?? to]), by: if singer is .Some(i) { without_app(words[i + 1..to]) } else { "" }, app: last.song.app.clone() })
+}
+
+priv fn without_app(words: [onset.engine.helper.ask.words.Word]) -> str {
+    for i in 1..words.len() { if onset.engine.helper.ask.words.follows(words, i, APPS) == .Some(words.len()) { return tidied(words[..i]) } }
+    tidied(words)
 }
 
 /// What the user wanted, while its link is looked for.
@@ -76,17 +142,22 @@ priv fn tidied(words: [onset.engine.helper.ask.words.Word]) -> str { onset.core.
 /// "Looking Back by Ada Example"
 fn Song.name(s: Song) -> str { if s.by.is_empty() { s.title.clone() } else if s.title.is_empty() { s.by.clone() } else { "${s.title} by ${s.by}" } }
 
-const ABOUT_SEARCH: str = "Find the page of one song at open.spotify.com. You cannot look anything up on the web. Search for the song with the words 'spotify track'. When only a singer is named, take one of their best known songs, and when several singers have a song of this name, the best known one. Answer with nothing but the address of its page, which starts with https://open.spotify.com/track/ and stands in the results. When it does not stand there, answer NONE. Never write an address that you did not find."
+const ABOUT_SEARCH: str = "Find the page of one song at open.spotify.com. You cannot look anything up on the web. Search for the song with the words 'spotify track'. When only a singer is named, take one of their best known songs, and when several singers have a song of this name, the best known one. The name was spoken and may be in another order or without its brackets: 'Looking Back Summer 91' can be 'Summer 91 (Looking Back)'. Take the song whose title has all of the words before one that has only some. Answer with nothing but the address of its page, which starts with https://open.spotify.com/track/ and stands in the results. When it does not stand there, answer NONE. Never write an address that you did not find."
 
 /// The question for the service.
-fn asks(song: Song) -> onset.engine.helper.ask.question.Asked { onset.engine.helper.ask.question.Asked { system: ABOUT_SEARCH.clone(), user: "The song: ${song.name()}" } }
+fn asks(song: Song, refused: Option<Refused>) -> onset.engine.helper.ask.question.Asked { onset.engine.helper.ask.question.Asked { system: ABOUT_SEARCH.clone(), user: if refused is .Some(it) { "The song: ${song.name()}. Not this one, which was wrong: ${it.name}" } else { "The song: ${song.name()}" } } }
 
 /// The first track that a search found, "" without one. What a service writes without a search is made up.
-fn track_of(answer: str, sources: [str], has_searched: bool) -> str {
+fn track_of(answer: str, sources: [str], has_searched: bool, refused: [str]) -> str {
     if !has_searched && sources.is_empty() { return "" }
-    if track_in(answer) is .Some(id) { return id }
-    for text in sources { if track_in(text) is .Some(id) { return id } }
+    if track_in(answer) is .Some(id) && !is_one_of(refused, id) { return id }
+    for text in sources { if track_in(text) is .Some(id) && !is_one_of(refused, id) { return id } }
     ""
+}
+
+priv fn is_one_of(all: [str], id: str) -> bool {
+    for it in all { if it == id { return true } }
+    false
 }
 
 /// "https://open.spotify.com/intl-de/track/7J1uxwnxfQLu4APicE5Rnj?si=1". The id becomes a part of a script, so only
@@ -104,7 +175,19 @@ priv fn track_in(text: str) -> Option<str> {
 /// The song goes to the shell, which knows the apps. It comes back for the link when Spotify is to play it.
 fn onset.engine.helper.Desk.play_song(mut d: onset.engine.helper.Desk, song: Song, words: str, service: Option<str>, zone: onset.engine.helper.agenda.Zone) -> onset.engine.helper.ask.Order {
     d.ask.finding = .Some(Finding { song: song.clone(), words: words.clone(), service: service.clone(), zone: zone.clone() })
+    d.ask.playing = .Some(song.clone())
     .PlaySong(song.clone())
+}
+
+/// "Wrong song. It's called …": what played is not looked for again.
+fn onset.engine.helper.Desk.correct_song(mut d: onset.engine.helper.Desk, words: str, service: Option<str>, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<onset.engine.helper.ask.Order> {
+    let .Some(last) = d.ask.last_song else { return .None }
+    let song = corrected(words, last, now)?
+    let tracks: Vec<str> = if d.ask.refused is .Some(before) { before.tracks.clone() } else { [] }
+    if !last.song.track.is_empty() { tracks.push(last.song.track.clone()) }
+    let name = Song { title: last.title.clone(), by: last.by.clone() }.name()
+    d.ask.refused = .Some(Refused { name: if name.is_empty() { last.song.name() } else { name }, tracks })
+    .Some(d.play_song(song, words, service, zone))
 }
 
 /// After `Order.PlaySong`, when Spotify is the app and has no link yet.
@@ -112,7 +195,7 @@ pub fn onset.engine.helper.Desk.find_track(mut d: onset.engine.helper.Desk, now:
     let .Some(it) = d.ask.finding else { return .Nothing }
     let .Some(name) = it.service else { return d.with_track("") }
     let song = it.song.clone()
-    let asked = asks(song)
+    let asked = asks(song, d.ask.refused)
     let id = d.ask.wait_for_song(it.words, name, now)
     .Ask { id, system: asked.system.clone(), user: asked.user.clone(), search: .Some(onset.engine.helper.ask.question.search_for(asked, asked.user, [])), window: false }
 }
@@ -120,5 +203,7 @@ pub fn onset.engine.helper.Desk.find_track(mut d: onset.engine.helper.Desk, now:
 /// The same song once more, with its link or without.
 fn onset.engine.helper.Desk.with_track(mut d: onset.engine.helper.Desk, track: str) -> onset.engine.helper.ask.Order {
     let .Some(it) = d.ask.finding.take() else { return .Nothing }
-    .PlaySong(Song { track: track.clone(), is_looked_up: true, ..it.song.clone() })
+    let song = Song { track: track.clone(), is_looked_up: true, ..it.song.clone() }
+    d.ask.playing = .Some(song.clone())
+    .PlaySong(song)
 }

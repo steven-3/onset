@@ -13,7 +13,7 @@ use serde::Serialize;
 
 const QUESTION_CHARS: usize = 1_000;
 /// Seven lines of a card.
-const ANSWER_CHARS: usize = 520;
+const ANSWER_CHARS: usize = 1_000;
 const MOST_ITEMS: usize = 60;
 
 const INSTRUCTIONS: &str = "You are Blood Buddy, the user's personal assistant on their Mac. The \

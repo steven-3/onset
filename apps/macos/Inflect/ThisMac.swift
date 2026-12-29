@@ -14,8 +14,8 @@ protocol MacSource: AnyObject {
     func play(_ play: FfiPlay) async -> FfiPlayed
     /// Nil when Spotify is to play it and needs its link first.
     func play(_ song: FfiSong) async -> FfiPlayed?
-    /// Moves the window in front.
-    func arrange(_ to: FfiWindowPlace) async -> FfiArranged
+    /// Moves the window in front, or that of an app that runs.
+    func arrange(_ to: FfiWindowPlace, of app: String) async -> FfiArranged
 }
 
 /// All of it is public API and needs no permission, but for the music, see `MusicApps`.
@@ -36,7 +36,7 @@ final class ThisMac: MacSource {
 
     func play(_ play: FfiPlay) async -> FfiPlayed { await music.play(play) }
     func play(_ song: FfiSong) async -> FfiPlayed? { await music.play(song) }
-    func arrange(_ to: FfiWindowPlace) async -> FfiArranged { await FrontWindow.arrange(to) }
+    func arrange(_ to: FfiWindowPlace, of app: String) async -> FfiArranged { await FrontWindow.arrange(to, of: app) }
 
     nonisolated static func wanted(_ turn: FfiTurn, from now: FfiVolume) -> FfiVolume {
         FfiVolume(percent: turn.to ?? UInt64(min(100, max(0, Int64(now.percent) + turn.by))), isMuted: turn.isMuted ?? now.isMuted)
@@ -170,7 +170,7 @@ final class MusicApps {
         let isSpotify = app.id == Self.spotify.id
         if isSpotify, song.track.isEmpty, !song.isLookedUp { return nil }
         if !isSpotify || !song.track.isEmpty {
-            switch await run(isSpotify ? Self.track : Self.ofLibrary, isSpotify ? ["spotify:track:" + song.track] : [song.title, song.by]) {
+            switch await run(isSpotify ? Self.track : Self.ofLibrary, isSpotify ? ["spotify:track:" + song.track] : [song.title, song.by, String(song.skips + 1)]) {
             case .said(let words):
                 let now = Self.state(app, words)
                 if now.playing { return .done(play: .play, title: now.title, by: now.by) }
@@ -212,8 +212,9 @@ final class MusicApps {
     else
     set found to (every track of library playlist 1 whose name contains wanted and artist contains singer)
     end if
-    if (count of found) is 0 then return "none"
-    play item 1 of found
+    set nth to (item 3 of argv) as integer
+    if (count of found) < nth then return "none"
+    play item nth of found
     delay 0.7
     """)
 

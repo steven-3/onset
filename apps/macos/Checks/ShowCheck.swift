@@ -410,7 +410,7 @@ extension Behavior {
         precondition(came3 == .searched(app: "Spotify") && opened == ["spotify:search:Looking%20%22Back%22%20%26%20more%20Ada"], "\(opened)")
         let own = FfiSong(title: "Looking Back", app: "Music")
         let came4 = await music.play(own)
-        precondition(came4 == .done(play: .play, title: "Looking Back", by: "Ada Example") && ran.last?.1 == ["Looking Back", ""])
+        precondition(came4 == .done(play: .play, title: "Looking Back", by: "Ada Example") && ran.last?.1 == ["Looking Back", "", "1"])
         says = .said("none")
         let came5 = await music.play(own)
         precondition(came5 == .searched(app: "Music") && opened.last == "music://music.apple.com/search?term=Looking%20Back")
@@ -430,17 +430,29 @@ extension Behavior {
         precondition(mac.songs.count == 2 && mac.songs[1].isLookedUp && buddy.card?.title == "Spotify has it in its search", "\(mac.songs) \(String(describing: buddy.card))")
         try await buddy.escape()
         try await buddy.say("Can you put it in the center of the screen?")
-        precondition(mac.spots == [.center] && buddy.card?.title == "In the center" && buddy.card?.line == "Made-up", "\(String(describing: buddy.card))")
+        precondition(mac.spots == [.center] && buddy.card?.title == "In the center" && buddy.card?.line == "Made-up · 1280 × 720", "\(String(describing: buddy.card))")
+        // Each of them goes to the shell and comes back as what it was.
+        for (words, place, title) in [("Make it 16 by 9 though.", FfiWindowPlace.ratio(wide: 16, high: 9), "16:9"), ("make it 1280 by 720", .size(wide: 1280, high: 720), "New size"),
+                                      ("make it bigger", .scale(percent: 125), "Bigger"), ("put it in the top right corner", .topRight, "In the corner"), ("undo that", .back, "Back as it was")] {
+            try await buddy.say(words)
+            precondition(mac.spots.last == place && buddy.card?.title == title, "\(words): \(mac.spots) \(String(describing: buddy.card))")
+        }
         try await buddy.escape()
         print("PASS one song by its link, in the library or in the search of its app")
     }
 
     private static func checkWindow() async throws {
-        let free = CGRect(x: 100, y: 30, width: 1001, height: 700), size = CGSize(width: 400, height: 300)
-        precondition(FrontWindow.frame(.center, size, on: free) == CGRect(x: 401, y: 230, width: 400, height: 300), "\(FrontWindow.frame(.center, size, on: free))")
-        precondition(FrontWindow.frame(.center, CGSize(width: 2000, height: 300), on: free).width == 1001)
-        for spot in FfiWindowPlace.allCases { precondition(free.contains(FrontWindow.frame(spot, size, on: free)), "\(spot)") }
-        precondition(!FrontWindow.frame(.left, size, on: free).intersects(FrontWindow.frame(.right, size, on: free)))
+        let free = CGRect(x: 100, y: 30, width: 1001, height: 700), now = CGRect(x: 120, y: 40, width: 400, height: 300)
+        func frame(_ to: FfiWindowPlace, _ from: CGRect? = nil) -> CGRect { FrontWindow.frame(to, from ?? now, on: free) }
+        precondition(frame(.center) == CGRect(x: 401, y: 230, width: 400, height: 300), "\(frame(.center))")
+        precondition(frame(.ratio(wide: 16, high: 9)).size == CGSize(width: 400, height: 225))
+        // Too wide for the height of the screen.
+        let tall = frame(.ratio(wide: 1, high: 1), CGRect(x: 100, y: 30, width: 1001, height: 300))
+        precondition(tall.size == CGSize(width: 700, height: 700), "\(tall)")
+        precondition(frame(.size(wide: 1920, high: 1080)) == free && frame(.scale(percent: 125)).size == CGSize(width: 500, height: 375) && frame(.scale(percent: 50)).size == CGSize(width: 200, height: 150))
+        let all: [FfiWindowPlace] = [.center, .left, .right, .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight, .full, .nextScreen, .ratio(wide: 16, high: 9), .ratio(wide: 9, high: 16), .size(wide: 900, high: 600), .scale(percent: 200)]
+        for place in all { for from in [now, CGRect(x: -900, y: 900, width: 2000, height: 200)] { precondition(free.contains(frame(place, from)), "\(place) \(frame(place, from))") } }
+        precondition(!frame(.left).intersects(frame(.right)) && !frame(.topLeft).intersects(frame(.bottomRight)))
         print("PASS where a window goes")
     }
 

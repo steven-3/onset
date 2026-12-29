@@ -43,7 +43,7 @@ priv fn Morning.card(mut m: Morning, now: u64) -> str {
         if it.weather is .Some(weather) { parts.push("${weather.temperature} ${weather.place}") }
         for day in it.agenda.days {
             for one in day.events { parts.push("${one.when} ${one.title}") }
-            if !day.note.is_empty() { parts.push(day.note.clone()) }
+            if !day.note.is_empty() && day.note != onset.core.copy.BRIEF_NO_WEATHER { parts.push(day.note.clone()) }
         }
     }
     "${alert.title}|${alert.line}|${std.text.join(parts, ";")}"
@@ -72,6 +72,19 @@ test "the day on one card, without a service" {
     m.has([event("Lunch", SEVEN + 5 * HOUR, "Corner Café", 0)], [])
     let _ = m.say("Brief me", SEVEN)
     std.test.assert_eq("first", m.card(SEVEN), "Tuesday, December 23|First stop: Corner Café at 12:00.|12:00 Lunch")
+}
+
+test "what comes on the days after, a short place, and how to get the weather" {
+    let m = Morning {}
+    let day = 24 * HOUR
+    m.has([event("Interview", SEVEN + 9 * HOUR, "Made-up International Airport, Terminal B, Level 1, Gate 4, 07114", 0), event("Lunch", SEVEN + day + 5 * HOUR, "", 0), event("Flight to Oslo", SEVEN + 4 * day, "", 0), event("Far away", SEVEN + 9 * day, "", 0)], [reminder("Trash", SEVEN + 2 * day, false)])
+    let _ = m.say("Brief me", SEVEN)
+    std.test.assert_eq("card", m.card(SEVEN), "Tuesday, December 23|First stop: Made-up International Airport at 16:00.|16:00 Interview;Tomorrow 12:00 Lunch;Sat 7:00 Flight to Oslo")
+    assert m.desk.threads_view(SEVEN).show is .Some(.Brief(it)) && it.agenda.days.any({ one => one.note == onset.core.copy.BRIEF_NO_WEATHER })
+    m.choice.weather_place = .Some("Lisbon")
+    let _ = m.say("Brief me", SEVEN)
+    let _ = m.card(SEVEN)
+    assert m.desk.threads_view(SEVEN).show is .Some(.Brief(it)) && !it.agenda.days.any({ one => one.note == onset.core.copy.BRIEF_NO_WEATHER })
 }
 
 test "a free day, a full one, and what is not connected" {

@@ -216,14 +216,14 @@ fn understand(text: str) -> Option<Wish> {
     .None
 }
 
-priv const LIKE_PAUSE: [str; 4] = [
+priv const LIKE_PAUSE: [str; 5] = ["ross|boss|rose|pas|pos|pause_ross|cause|because|clause|claus|pores|paul|pulse|passed|was|horse|hoss|bos"
     "its? a? positive thing?"
     "pardon me?"
     "paws|pauses|paused|posit|pose|pass|poise|pauze it|that?"
     "positive|pause that|it"
 ]
 
-/// What the recognizer makes of "pause it". Only right after music began, see `talked`.
+/// What the recognizer makes of "pause" and "pause it". Only right after music began, see `talked`.
 fn sounds_like_pause(text: str) -> bool { onset.engine.helper.ask.words.are(onset.engine.helper.ask.words.words_of(text), LIKE_PAUSE) }
 
 priv fn state(words: [onset.engine.helper.ask.words.Word]) -> Option<Part> {

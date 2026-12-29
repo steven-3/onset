@@ -38,7 +38,7 @@ test "what may not be done is said in words, and the service cannot want it agai
 }
 
 test "a word that sounds like pause it pauses what has just begun" {
-    for words in ["Pardon me.", "It's a positive thing.", "Positive."] {
+    for words in ["Pardon me.", "It's a positive thing.", "Positive.", "Ross."] {
         let c = InTheApp.new()
         assert c.hear(words) is .Ask { .. }
         assert c.hear("Can you play?") is .Play(.Play)
@@ -50,7 +50,7 @@ test "a word that sounds like pause it pauses what has just begun" {
     }
     let c = InTheApp.new()
     c.desk.talk_done(.Played(.Done { play: .Play, title: "", by: "" }), c.now)
-    c.now += 2 * MINUTE
+    c.now += 6 * MINUTE
     assert !(c.hear("Positive.") is .Play(_))
 }
 
@@ -119,8 +119,29 @@ test "where a window goes" {
     for words in ["Put it on my calendar", "Put lunch in the middle of the day", "Turn left", "Is it in the center?", "What is in the center of the screen?", "Move it to Friday"] { std.test.assert_eq(words, onset.engine.helper.ask.arrange.understand(words) is .None, true) }
     let c = InTheApp.new()
     assert c.hear("Can you put it in the center of the screen?") == .Arrange { to: .Center }
-    c.desk.talk_done(.Arranged(.Done { to: .Center, app: "Made-up" }), c.now)
-    assert c.alert().title == onset.core.copy.WINDOW_CENTER && c.alert().line == "Made-up"
+    c.desk.talk_done(.Arranged(.Done { to: .Center, app: "Made-up", wide: 1280, high: 720 }), c.now)
+    assert c.alert().title == onset.core.copy.WINDOW_CENTER && c.alert().line == "Made-up · 1280 × 720"
+    // What follows is about the same window.
+    assert c.hear("Make it 16 by 9 though.") == .Arrange { to: .Ratio { wide: 16, high: 9 } }
+    c.desk.talk_done(.Arranged(.Done { to: .Ratio { wide: 16, high: 9 }, app: "Made-up", wide: 1280, high: 720 }), c.now)
+    assert c.alert().title == "16:9" && c.hear("Undo that") == .Arrange { to: .Back }
+    c.desk.talk_done(.Arranged(.Done { to: .Back, app: "Made-up", wide: 900, high: 700 }), c.now)
+    assert c.alert().title == onset.core.copy.WINDOW_BACK && c.hear("Undo that") is .Nothing
+}
+
+test "which shape and size a window gets" {
+    let wide = onset.engine.helper.ask.arrange.Spot.Ratio { wide: 16, high: 9 }
+    for words in ["Make it 16 by 9 though.", "make it 16:9", "Can you make it 16x9?", "resize the window to 16 by 9", "make it sixteen by nine", "Make it a 16 by 9 window", "make the window 16:9 aspect ratio", "No, make it 16 by 9 instead"] { std.test.assert_eq(words, onset.engine.helper.ask.arrange.understand(words) == .Some(wide), true) }
+    for (words, to) in [
+        ("make it 1280 by 720", onset.engine.helper.ask.arrange.Spot.Size { wide: 1280, high: 720 }), ("resize it to 1,920 x 1,080 pixels", .Size { wide: 1920, high: 1080 }), ("make it a square", .Ratio { wide: 1, high: 1 })
+        ("make it bigger", .Scale { percent: 125 }), ("make the window a bit smaller", .Scale { percent: 90 }), ("make it half the size", .Scale { percent: 50 }), ("make it twice as big", .Scale { percent: 200 })
+        ("put it in the top right corner", .TopRight), ("move it to the bottom left", .BottomLeft), ("move it to my other screen", .NextScreen), ("move this window to the second monitor", .NextScreen)
+    ] { std.test.assert_eq(words, onset.engine.helper.ask.arrange.understand(words) == .Some(to), true) }
+    for words in ["Make it 5", "Make it 10 to 12", "Move it to 3", "Make it 16 by 0", "What is 16 by 9?", "Make it a table", "Make it shorter", "Make the reminder at 9", "Make it 100 by 100"] { std.test.assert_eq(words, onset.engine.helper.ask.arrange.understand(words) is .None, true) }
+    // Also when the service had the window or the day, which rules out most other orders.
+    let c = InTheApp.new()
+    c.answer(c.hear("What does this mean?"), "DO_THIS: Make the window 16 by 9", [])
+    assert c.goes_on() == .Arrange { to: wide }
 }
 
 test "Buddy knows what was asked first, also when no service heard it" {
@@ -147,4 +168,63 @@ test "the session that the user has open is on the screen" {
     let .Ask { window, .. } = c.hear("What session do I have open on my Mac right now? My T3 Code?") else { assert false }
     assert window
     for words in ["What sessions do I have open?", "Which threads are waiting?", "What session finished last?"] { std.test.assert_eq(words, !onset.engine.helper.ask.window.is_open_here(words), true) }
+}
+
+/// Plays one, as Spotify does.
+fn InTheApp.plays(mut c: InTheApp, order: Order, track: str, title: str, by: str) needs { std.test.Asserts } {
+    let .PlaySong(_) = order else { assert false }
+    let .Ask { id, .. } = c.desk.find_track(c.now) else { assert false }
+    c.desk.talk_done(.Answered { id, answer: "https://open.spotify.com/track/$track", searched: .Itself }, c.now)
+    let .PlaySong(found) = c.goes_on() else { assert false }
+    std.test.assert_eq("track", found.track, track)
+    c.desk.talk_done(.Played(.Done { play: .Play, title: title.clone(), by: by.clone() }), c.now)
+}
+
+test "the wrong song gives way to the right one" {
+    let c = InTheApp.new()
+    c.plays(c.hear("Play Looking Back on Spotify"), TRACK, "Looking Back", "Ada Example")
+    c.now += 20_000
+    let .PlaySong(song) = c.hear("Wrong song. It's called Looking Back Summer 91.") else { assert false }
+    assert song.title == "Looking Back Summer 91" && song.app == "Spotify" && song.track == ""
+    let .Ask { id, user, .. } = c.desk.find_track(c.now) else { assert false }
+    assert user.contains("Looking Back Summer 91") && user.contains("Not this one, which was wrong: Looking Back by Ada Example")
+    // The same one again is no answer.
+    c.desk.talk_done(.Answered { id, answer: "https://open.spotify.com/track/$TRACK", searched: .Itself }, c.now)
+    assert c.goes_on() is .PlaySong(it) && it.track == "" && it.is_looked_up
+}
+
+test "what else is said when the wrong song plays" {
+    let last = onset.engine.helper.ask.song.Last { song: onset.engine.helper.ask.song.Song { title: "Looking Back", app: "Spotify", track: TRACK }, at: TEN, title: "Looking Back", by: "Ada Example" }
+    for (words, title, by) in [
+        ("No, the one by Kim Made-up", "Looking Back", "Kim Made-up"), ("wrong one", "Looking Back", ""), ("That's not it.", "Looking Back", ""), ("Play another version", "Looking Back", ""), ("No, it's Summer 91", "Summer 91", "")
+        ("I meant Summer 91 by Kim Made-up on Spotify", "Summer 91", "Kim Made-up"), ("Wrong song. Summer 91.", "Summer 91", ""), ("That's the wrong song, play Summer 91", "Summer 91", ""), ("It's called Summer 91", "Summer 91", ""), ("the one called Summer 91", "Summer 91", "")
+    ] {
+        let .Some(song) = onset.engine.helper.ask.song.corrected(words, last, TEN + MINUTE) else {
+            std.test.assert_eq(words, "nothing", title)
+            assert false
+        }
+        std.test.assert_eq(words, "${song.title} | ${song.by} | ${song.app}", "$title | $by | Spotify")
+    }
+    for words in ["No.", "No, thanks", "It's cold outside", "What's the weather?", "I want a pizza", "Who sings this?", "Remind me at 5", "Pause it"] { std.test.assert_eq(words, onset.engine.helper.ask.song.corrected(words, last, TEN + MINUTE) is .None, true) }
+    assert onset.engine.helper.ask.song.corrected("Wrong song", last, TEN + 10 * MINUTE) is .None
+}
+
+test "an app can be named, and a shape can come with a size" {
+    for (words, to, app) in [("Center the Spotify", onset.engine.helper.ask.arrange.Spot.Center, "Spotify"), ("Can you center Spotify?", .Center, "Spotify"), ("put the Spotify window in the center of the screen", .Center, "Spotify"), ("move Visual Studio Code to the left half", .Left, "Visual Studio Code"), ("make Spotify 16 by 9", .Ratio { wide: 16, high: 9 }, "Spotify"), ("Put Safari on the other screen", .NextScreen, "Safari")] {
+        let .Some((place, name)) = onset.engine.helper.ask.arrange.of_an_app(words) else {
+            std.test.assert_eq(words, "nothing", app)
+            assert false
+        }
+        std.test.assert_eq(words, name, app)
+        std.test.assert_eq(words, place == to, true)
+    }
+    for words in ["Make the text bigger", "Put lunch on Friday", "Center it", "Put me in the center", "Make a square", "What is in the center?"] { std.test.assert_eq(words, onset.engine.helper.ask.arrange.of_an_app(words) is .None, true) }
+    // "16" is often heard as "60".
+    for words in ["Okay, like make it a little bit bigger, like 60 by 9", "make it a little bit bigger like 16 by 9", "make it bigger, 16 by 9", "Make it 60 by 9"] { std.test.assert_eq(words, onset.engine.helper.ask.arrange.understand(words) == .Some(.Ratio { wide: 16, high: 9 }), true) }
+}
+
+test "a service that can have something done does not say that it cannot" {
+    let c = InTheApp.new()
+    let .Ask { system, .. } = c.hear("How far is the moon?") else { assert false }
+    assert !system.contains(onset.engine.helper.ask.question.CANNOT_ACT) && system.contains("Make the window 16 by 9")
 }
