@@ -271,8 +271,10 @@ fn helper_that_never_answers_times_out_and_is_killed() {
 #[test]
 fn helper_that_closes_its_output_but_stays_alive_fails_the_request() {
     let worker = fake_worker_bin();
-    let mut engine =
-        TranscribeCppEngine::with_worker_config(config_for(&worker, "close_stdout_on_transcribe"));
+    let mut cfg = config_for(&worker, "close_stdout_on_transcribe");
+    // A helper that another test starts at the same moment can hold this output open until it ends.
+    cfg.request_timeout = Duration::from_secs(10);
+    let mut engine = TranscribeCppEngine::with_worker_config(cfg);
     engine.load(Path::new("/tmp/fake.gguf")).expect("load");
     let res = engine.transcribe(&[0.1; 160], &SttOptions::default());
     assert!(
