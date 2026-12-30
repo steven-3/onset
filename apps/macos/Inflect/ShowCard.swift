@@ -148,18 +148,39 @@ struct ShowLayout {
         func arc(_ center: CGPoint, radius: CGFloat, from: Double, to: Double, width: CGFloat, color: NSColor, isRound: Bool = false) {
             guard to > from else { return }
             color.withAlphaComponent(color.alphaComponent * reveal(center.y + radius)).setStroke()
+            turn(center, radius: radius, from: from, to: to, width: width, isRound: isRound).stroke()
+        }
+
+        private func turn(_ center: CGPoint, radius: CGFloat, from: Double, to: Double, width: CGFloat, isRound: Bool) -> NSBezierPath {
             let path = NSBezierPath()
             path.appendArc(withCenter: CGPoint(x: card.minX + center.x, y: card.maxY - center.y), radius: radius - width / 2,
                            startAngle: 90 - 360 * from, endAngle: 90 - 360 * min(to, from + 0.9999), clockwise: true)
             path.lineWidth = width
             path.lineCapStyle = isRound ? .round : .butt
-            path.stroke()
+            return path
+        }
+
+        /// The same in dots.
+        func arc(_ center: CGPoint, radius: CGFloat, from: Double, to: Double, width: CGFloat, look: Dots.Look, plain: NSColor, isRound: Bool = false) {
+            let frame = CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+            guard to > from, let image = Dots.image(look, size: frame.size) else { return arc(center, radius: radius, from: from, to: to, width: width, color: plain, isRound: isRound) }
+            let path = turn(center, radius: radius, from: from, to: to, width: width, isRound: isRound)
+            dots(image, in: frame, inside: path.cgPath.copy(strokingWithWidth: width, lineCap: isRound ? .round : .butt, lineJoin: .round, miterLimit: 10))
         }
 
         /// A standing bar: round at its upper end alone.
         func column(_ frame: CGRect, _ color: NSColor, radius: CGFloat) {
+            color.withAlphaComponent(color.alphaComponent * reveal(frame.maxY)).setFill()
+            standing(frame, radius: radius).fill()
+        }
+
+        func column(_ frame: CGRect, look: Dots.Look, plain: NSColor, radius: CGFloat) {
+            guard let image = Dots.image(look, size: frame.size) else { return column(frame, plain, radius: radius) }
+            dots(image, in: frame, inside: standing(frame, radius: radius).cgPath)
+        }
+
+        private func standing(_ frame: CGRect, radius: CGFloat) -> NSBezierPath {
             let frame = place(frame), radius = min(radius, frame.width / 2, frame.height)
-            color.withAlphaComponent(color.alphaComponent * reveal(card.maxY - frame.minY)).setFill()
             let path = NSBezierPath()
             path.move(to: frame.origin)
             path.line(to: CGPoint(x: frame.minX, y: frame.maxY - radius))
@@ -167,7 +188,24 @@ struct ShowLayout {
             path.appendArc(withCenter: CGPoint(x: frame.maxX - radius, y: frame.maxY - radius), radius: radius, startAngle: 90, endAngle: 0, clockwise: true)
             path.line(to: CGPoint(x: frame.maxX, y: frame.minY))
             path.close()
-            path.fill()
+            return path
+        }
+
+        func fill(_ frame: CGRect, look: Dots.Look, plain: NSColor, radius: CGFloat = 0) {
+            guard let image = Dots.image(look, size: frame.size) else { return fill(frame, plain, radius: radius) }
+            dots(image, in: frame, inside: CGPath(roundedRect: place(frame), cornerWidth: min(radius, frame.width / 2), cornerHeight: min(radius, frame.height / 2), transform: nil))
+        }
+
+        /// Its cells stay whole: what is too much at the right and at the foot is cut off with the shape.
+        private func dots(_ image: CGImage, in frame: CGRect, inside shape: CGPath) {
+            let whole = place(CGRect(x: frame.minX, y: frame.minY, width: CGFloat(image.width) * Dither.cell, height: CGFloat(image.height) * Dither.cell))
+            context.saveGState()
+            context.addPath(shape)
+            context.clip()
+            context.interpolationQuality = .none
+            context.setAlpha(reveal(frame.maxY))
+            context.draw(image, in: whole)
+            context.restoreGState()
         }
 
         /// A picture of whole cells, see `Dither`.

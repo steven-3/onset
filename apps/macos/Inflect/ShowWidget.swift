@@ -7,11 +7,6 @@ import InflectCore
 extension BoardParts {
     private typealias Shape = FfiShownBoard.Shape
 
-    /// The colors of a series, always in this order. The names beside the marks say the same.
-    private static let series = [Ink.blood, Ink.barMuted, Ink.showThird, Ink.showFourth, Ink.barControlHover]
-    /// From little to much.
-    private static let heat = [Ink.bloodDeep, Ink.showThird, Ink.blood, Ink.bloodBright]
-
     func large(_ length: CGFloat) -> CGFloat { isLarge ? round(length * 1.5) : length }
 
     // MARK: Groups
@@ -203,7 +198,7 @@ extension BoardParts {
     }
 
     private mutating func swatch(_ index: Int, x: CGFloat, middle: CGFloat) {
-        fill(CGRect(x: x, y: middle - Space.small / 2, width: Space.small, height: Space.small), Self.series[index % Self.series.count], radius: Space.optical)
+        fill(CGRect(x: x, y: middle - Space.small / 2, width: Space.small, height: Space.small), Dots.inks(index).full, radius: Space.optical)
     }
 
     mutating func add(pie all: [FfiShownBoard.Slice]) {
@@ -213,8 +208,8 @@ extension BoardParts {
         let gap = all.count > 1 ? Double(Space.optical / (.pi * (size - Bar.showStroke * 2))) : 0
         var from = 0.0
         for (index, slice) in all.enumerated() {
-            let (start, end) = (from + gap / 2, max(from + gap / 2, from + slice.share - gap / 2)), color = Self.series[index % Self.series.count]
-            mark { $0.arc(center, radius: size / 2, from: start, to: max(end, start + 0.004), width: Bar.showStroke * 2, color: color) }
+            let (start, end) = (from + gap / 2, max(from + gap / 2, from + slice.share - gap / 2)), color = Dots.inks(index).full
+            mark { $0.arc(center, radius: size / 2, from: start, to: max(end, start + 0.004), width: Bar.showStroke * 2, look: .standing(index), plain: color) }
             from += slice.share
         }
         let names = CGRect(x: isBeside ? box.minX + size + Space.menu : box.minX, y: 0, width: isBeside ? box.width - size - Space.menu : box.width, height: 0)
@@ -276,7 +271,7 @@ extension BoardParts {
     private mutating func draw(_ ring: FfiShownBoard.Ring, in frame: CGRect, stroke: CGFloat) {
         let center = CGPoint(x: frame.midX, y: frame.midY), radius = frame.width / 2
         mark { $0.arc(center, radius: radius, from: 0, to: 1, width: stroke, color: Ink.barControl) }
-        if ring.share > 0 { mark { $0.arc(center, radius: radius, from: 0, to: min(1, ring.share), width: stroke, color: Ink.blood, isRound: true) } }
+        if ring.share > 0 { mark { $0.arc(center, radius: radius, from: 0, to: min(1, ring.share), width: stroke, look: .turning(to: min(1, ring.share)), plain: Ink.blood, isRound: true) } }
     }
 
     // MARK: Charts
@@ -350,8 +345,9 @@ extension BoardParts {
                 let bottom = isStacked ? tops[index] : plot.maxY
                 let isLow = isStacked && bottom < plot.maxY
                 let frame = CGRect(x: x, y: bottom - height, width: width, height: max(Space.hairline, height - (isLow ? gap : 0)))
-                let color = Self.series[place % Self.series.count]
-                if isStacked && place != highest { fill(frame, color) } else { mark { $0.column(frame, color, radius: Space.unit) } }
+                let color = Dots.inks(place).full
+                let look: Dots.Look = chart.series.count == 1 ? .hot(share: min(1, one.heights[index])) : .standing(place), radius = isStacked && place != highest ? 0 : Space.unit
+                mark { $0.column(frame, look: look, plain: color, radius: radius) }
                 tops[index] = isStacked ? frame.minY : min(tops[index], frame.minY)
             }
         }
@@ -383,7 +379,7 @@ extension BoardParts {
         let dot = Space.tight, inner = plot.insetBy(dx: 0, dy: dot)
         func point(_ one: FfiShownBoard.Chart.Series, _ index: Int) -> CGPoint { CGPoint(x: center(index), y: inner.maxY - CGFloat(one.heights[index]) * inner.height) }
         for (place, one) in chart.series.enumerated().reversed() {
-            let color = Self.series[place % Self.series.count]
+            let color = Dots.inks(place).full
             var piece: [CGPoint] = []
             for index in chart.labels.indices {
                 if !one.values[index].isEmpty { piece.append(point(one, index)) }
@@ -444,15 +440,18 @@ extension BoardParts {
         let first = y, mark = min(cell, Bar.showDate) - Space.optical
         func place(_ day: Int) -> (row: Int, column: Int) { ((day + month.before - 1) / 7, (day + month.before - 1) % 7) }
         func middle(_ row: Int) -> CGFloat { first + (CGFloat(row) + 0.5) * Bar.showDate }
+        /// Its color is that of its words beside the month. One without words is blood.
+        func order(_ it: FfiShownBoard.Month.Mark) -> Int { it.label.isEmpty ? 0 : named.firstIndex { $0.from == it.from && $0.label == it.label } ?? 0 }
         for it in month.marks where it.to > it.from {
             for row in place(it.from).row...place(it.to).row {
                 let from = row == place(it.from).row ? place(it.from).column : 0, to = row == place(it.to).row ? place(it.to).column : 6
-                fill(CGRect(x: left + CGFloat(from) * cell + Space.hairline, y: middle(row) - mark / 2, width: CGFloat(to - from + 1) * cell - Space.optical, height: mark),
-                     Ink.showThird, radius: mark / 2)
+                let bar = CGRect(x: left + CGFloat(from) * cell + Space.hairline, y: middle(row) - mark / 2, width: CGFloat(to - from + 1) * cell - Space.optical, height: mark)
+                self.mark { $0.fill(bar, look: .ball(order(it)), plain: Dots.inks(order(it)).low, radius: mark / 2) }
             }
         }
         for it in month.marks where it.to == it.from {
-            fill(CGRect(x: left + (CGFloat(place(it.from).column) + 0.5) * cell - mark / 2, y: middle(place(it.from).row) - mark / 2, width: mark, height: mark), Ink.blood, radius: mark / 2)
+            let ball = CGRect(x: left + (CGFloat(place(it.from).column) + 0.5) * cell - mark / 2, y: middle(place(it.from).row) - mark / 2, width: mark, height: mark)
+            self.mark { $0.fill(ball, look: .ball(order(it)), plain: Dots.inks(order(it)).low, radius: mark / 2) }
         }
         for day in 1...month.days {
             let isMarked = month.marks.contains { $0.from <= day && day <= $0.to }, at = place(day)
@@ -465,7 +464,7 @@ extension BoardParts {
         y = isBeside ? top + Bar.showLine + Space.unit + Bar.alertRow : end + Space.small
         for (index, it) in named.enumerated() {
             if index > 0 { y += Space.unit }
-            text(days[index], x: x, width: width, middle: y + Bar.showLine / 2, color: Ink.buddySchedule, align: .right)
+            text(days[index], x: x, width: width, middle: y + Bar.showLine / 2, color: Dots.inks(index).words, align: .right)
             words(it.label, x: x + width + Space.inset, width: box.maxX - x - width - Space.inset, most: named.count > 5 ? 1 : 2)
         }
         y = max(y, end)
@@ -487,7 +486,7 @@ extension BoardParts {
             fill(CGRect(x: left, y: line, width: box.maxX - left, height: Space.hairline), Ink.barControl)
             text("\(at):00", x: box.minX, width: times - Space.small, middle: line, font: ShowType.small, color: Ink.barMuted, align: .right)
         }
-        let pad = Space.unit
+        let pad = Space.unit, names = week.slots.reduce(into: [String]()) { if !$0.contains($1.label) { $0.append($1.label) } }
         for (index, slot) in week.slots.enumerated() {
             let day = Int(slot.day), width = (shares[day] * unit - Space.unit) / CGFloat(slot.lanes)
             let begin = top + CGFloat(slot.start - week.from * 60) / 60 * hour + Space.hairline
@@ -496,7 +495,9 @@ extension BoardParts {
             let next = week.slots[(index + 1)...].filter { $0.day == slot.day && $0.start >= slot.end }.map(\.start).min() ?? week.to * 60
             height = min(max(height, Bar.alertRow), max(height, CGFloat(next - slot.start) / 60 * hour - Space.hairline))
             let frame = CGRect(x: start(day) + Space.optical + CGFloat(slot.lane) * width, y: begin, width: width - Space.optical, height: height)
-            fill(frame, Ink.showThird, radius: min(Radius.badge, height / 2))
+            // The same name has the same color on every day.
+            let place = names.firstIndex(of: slot.label) ?? 0
+            mark { $0.fill(frame, look: .foot(place), plain: Dots.inks(place).deep, radius: min(Radius.badge, height / 2)) }
             let row = TypeSize.small + Space.optical, room = frame.width - 2 * pad
             // A word that is broken twice says less than its beginning.
             let isTight = slot.lanes > 1 && Self.widest(slot.label.components(separatedBy: " "), ShowType.small) > room
@@ -544,27 +545,31 @@ extension BoardParts {
                 text(row.label, x: box.minX, width: names - Space.inset, middle: y + height / 2, font: ShowType.small, color: heat.isByDay ? Ink.barMuted : Ink.barText)
             }
             for (column, cell) in row.cells.enumerated() where cell >= 0 {
-                fill(CGRect(x: left + CGFloat(column) * step, y: y, width: width, height: height), Self.tone(cell, isPlain: heat.highest.isEmpty), radius: min(Space.unit, height / 4))
+                amount(cell, in: CGRect(x: left + CGFloat(column) * step, y: y, width: width, height: height), isPlain: heat.highest.isEmpty)
             }
             y += height + (index < heat.rows.count - 1 ? gap : 0)
         }
         guard !heat.highest.isEmpty else { return }
         // What little and much look like.
         y += Space.small
-        let scale = [Ink.barControl] + Self.heat, size = Space.inset, last = ceil(PillView.measure(heat.highest, ShowType.small)) + 1
+        let scale = [0, 0.2, 0.45, 0.7, 1], size = Space.inset, last = ceil(PillView.measure(heat.highest, ShowType.small)) + 1
         var x = max(box.minX, min(box.maxX, left + count * step - gap) - last - Space.small - CGFloat(scale.count) * (size + Space.optical) - Space.gap)
         text("0", x: x, width: Space.gap, middle: y + Bar.alertRow / 2, font: ShowType.small, color: Ink.barMuted)
         x += Space.gap
-        for color in scale {
-            fill(CGRect(x: x, y: y + (Bar.alertRow - size) / 2, width: size, height: size), color, radius: Space.optical)
+        for cell in scale {
+            amount(cell, in: CGRect(x: x, y: y + (Bar.alertRow - size) / 2, width: size, height: size), isPlain: false)
             x += size + Space.optical
         }
         text(heat.highest, x: x + Space.unit, width: last, middle: y + Bar.alertRow / 2, font: ShowType.small, color: Ink.barMuted)
         y += Bar.alertRow
     }
 
-    private static func tone(_ cell: Double, isPlain: Bool) -> NSColor {
-        cell <= 0 ? Ink.barControl : isPlain ? Ink.blood : heat[min(heat.count - 1, Int(cell * Double(heat.count) - 0.001))]
+    private mutating func amount(_ cell: Double, in frame: CGRect, isPlain: Bool) {
+        let radius = min(Space.unit, frame.height / 4)
+        guard cell > 0 else { return fill(frame, Ink.barControl, radius: radius) }
+        // In 20 steps, so that few pictures are made. What is only yes or no is lit like a mark.
+        let look: Dots.Look = isPlain ? .ball(0) : .cell(ceil(min(1, cell) * 20) / 20)
+        mark { $0.fill(frame, look: look, plain: isPlain ? Ink.blood : Dots.heat[min(Dots.heat.count - 1, Int(cell * Double(Dots.heat.count) - 0.001))], radius: radius) }
     }
 }
 

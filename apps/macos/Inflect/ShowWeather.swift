@@ -99,7 +99,8 @@ extension FfiSky {
     }
 }
 
-/// The red dots under the temperatures. They are brightest along the upper edge and thin out below it.
+/// The dots under the temperatures and other amounts over time. They are brightest along the upper edge, the hotter the
+/// higher it is, and thin out below it.
 @MainActor enum Hill {
     private struct Key: Equatable { let heights: [Double], width: CGFloat, height: CGFloat }
     /// A card is drawn many times and shows one.
@@ -120,11 +121,11 @@ extension FfiSky {
             let part = min(max(at - Double(first), 0), 1), smooth = part * part * (3 - 2 * part)
             return Double(share(heights[first] * (1 - smooth) + heights[next] * smooth))
         }
-        let image = Dither.image(columns: columns, rows: rows, inks: [Ink.bloodDeep.cgColor, Ink.blood.cgColor]) { column, row in
+        let image = Dither.image(columns: columns, rows: rows, inks: Dots.heat.map(\.cgColor)) { column, row in
             let up = 1 - (Double(row) + 0.5) / Double(rows), top = edge[column]
             guard up <= top else { return 0 }
             let side = min(Double(column), Double(columns - 1 - column)) / 12
-            return 0.85 * pow(up / top, 1.8) * min(1, 0.3 + side)
+            return (0.25 + 0.6 * top) * pow(up / top, 1.8) * min(1, 0.3 + side)
         }
         if let image { made = (key, image) }
         return image

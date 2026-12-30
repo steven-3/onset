@@ -40,8 +40,14 @@ toggle_off = { light = 0xC6C9CF, dark = 0x43464D }
 blood = { light = 0xB4121F, dark = 0xE22A42 }
 blood_bright = { light = 0xE5303B, dark = 0xFF5A5F }
 blood_deep = { light = 0x6E0A14, dark = 0x5A0A12 }
-# The third and fourth series of a chart on the card of Buddy, after blood and bar_muted. Each stands apart from the one
-# before it, also for people who see no red or green.
+# The series of a chart on the card of Buddy: blood, buddy_schedule (rose), ember, third (wine) and fourth (steel). Each
+# stands apart from the one before it, also for people who see no red or green. Their dither goes up from a deep one, and
+# on a low one white words can be read.
+show_ember = { light = 0xE8833A, dark = 0xE8833A }
+show_ember_low = { light = 0xB3541E, dark = 0xB3541E }
+show_ember_deep = { light = 0x6B2E10, dark = 0x6B2E10 }
+show_rose_low = { light = 0xA9564E, dark = 0xA9564E }
+show_rose_deep = { light = 0x6B3A36, dark = 0x6B3A36 }
 show_third = { light = 0x8F2E3B, dark = 0x8F2E3B }
 show_fourth = { light = 0x6A6D74, dark = 0x6A6D74 }
 

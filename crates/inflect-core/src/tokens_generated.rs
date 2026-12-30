@@ -33,6 +33,11 @@ pub mod colors {
     pub const BLOOD: ColorPair = ColorPair::new(0xB4121F, 0xE22A42);
     pub const BLOOD_BRIGHT: ColorPair = ColorPair::new(0xE5303B, 0xFF5A5F);
     pub const BLOOD_DEEP: ColorPair = ColorPair::new(0x6E0A14, 0x5A0A12);
+    pub const SHOW_EMBER: ColorPair = ColorPair::new(0xE8833A, 0xE8833A);
+    pub const SHOW_EMBER_LOW: ColorPair = ColorPair::new(0xB3541E, 0xB3541E);
+    pub const SHOW_EMBER_DEEP: ColorPair = ColorPair::new(0x6B2E10, 0x6B2E10);
+    pub const SHOW_ROSE_LOW: ColorPair = ColorPair::new(0xA9564E, 0xA9564E);
+    pub const SHOW_ROSE_DEEP: ColorPair = ColorPair::new(0x6B3A36, 0x6B3A36);
     pub const SHOW_THIRD: ColorPair = ColorPair::new(0x8F2E3B, 0x8F2E3B);
     pub const SHOW_FOURTH: ColorPair = ColorPair::new(0x6A6D74, 0x6A6D74);
     pub const RECORDING: ColorPair = ColorPair::new(0xE5372E, 0xFF5A52);

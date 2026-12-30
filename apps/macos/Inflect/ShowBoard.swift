@@ -217,8 +217,8 @@ struct BoardParts: ShownParts {
             fill(track, Ink.barControl, radius: Bar.showBar / 2)
             if bar.share > 0 {
                 // Never narrower than it is high, or its ends would not be round.
-                fill(CGRect(x: start, y: track.minY, width: max(Bar.showBar, room * min(1, bar.share)), height: Bar.showBar),
-                     picked && !bar.isPicked ? Ink.bloodDeep : Ink.blood, radius: Bar.showBar / 2)
+                let part = CGRect(x: start, y: track.minY, width: max(Bar.showBar, room * min(1, bar.share)), height: Bar.showBar), isQuiet = picked && !bar.isPicked
+                marks.append { $0.fill(part, look: .lying(share: min(1, bar.share), isQuiet: isQuiet), plain: isQuiet ? Ink.bloodDeep : Ink.blood, radius: Bar.showBar / 2) }
             }
             y += Space.section
         }
