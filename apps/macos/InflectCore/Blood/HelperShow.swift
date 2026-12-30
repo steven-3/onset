@@ -611,12 +611,104 @@ public struct FfiShownBoard: Hashable, Sendable, Codable {
     }
     public enum Shape: Hashable, Sendable {
         case numbers([Item]), rows([Item]), table(Table), bars([Bar]), line([Point]), steps([Step]), compare([Side]), checks([Check])
+        // What a model puts together, see blood/engine/helper/ask/widget.blood.
+        case group(Group), chart(Chart), pie([Slice]), rings([Ring]), month(Month), week(Week), heat(Heat), text(Text), tags([String]), rule
     }
+    public enum Size: String, Sendable, Codable { case large = "Large" }
+    public struct Group: Hashable, Sendable, Codable {
+        public enum Flow: String, Sendable, Codable { case row = "Row", column = "Column", grid = "Grid" }
+        public var flow: Flow
+        public var parts: [Block]
+    }
+    public struct Chart: Hashable, Sendable, Codable {
+        public enum Kind: String, Sendable, Codable { case columns = "Columns", stacked = "Stacked", lines = "Lines" }
+        public struct Series: Hashable, Sendable, Codable {
+            public var name: String
+            /// Empty where nothing is known.
+            public var values: [String]
+            /// From 0 to 1.
+            public var heights: [Double]
+        }
+        public var kind: Kind
+        /// As many as each series has values.
+        public var labels: [String]
+        public var series: [Series]
+        /// Of stacked bars, or nil.
+        public var totals: [String]?
+    }
+    public struct Slice: Hashable, Sendable, Codable {
+        public var label: String
+        public var value: String
+        /// Empty when the value says it.
+        public var percent: String
+        public var share: Double
+    }
+    public struct Ring: Hashable, Sendable, Codable {
+        public var label: String
+        public var value: String
+        public var goal: String
+        public var share: Double
+    }
+    public struct Month: Hashable, Sendable, Codable {
+        public struct Mark: Hashable, Sendable, Codable {
+            public var from: Int
+            public var to: Int
+            public var label: String
+        }
+        public var name: String
+        /// The empty days before the first.
+        public var before: Int
+        public var days: Int
+        public var marks: [Mark]
+        public var weekdays: [String]
+    }
+    public struct Week: Hashable, Sendable, Codable {
+        public struct Slot: Hashable, Sendable, Codable {
+            public var day: Int
+            /// In minutes of the day.
+            public var start: Int
+            public var end: Int
+            public var label: String
+            public var time: String
+            /// Which one it is of those beside each other.
+            public var lane: Int
+            public var lanes: Int
+        }
+        public var days: [String]
+        public var from: Int
+        public var to: Int
+        public var slots: [Slot]
+    }
+    public struct Heat: Hashable, Sendable, Codable {
+        public struct Row: Hashable, Sendable, Codable {
+            public var label: String
+            /// From 0 to 1, and below 0 where there is no cell.
+            public var cells: [Double]
+        }
+        public var columns: [String]
+        public var rows: [Row]
+        /// Empty when a cell only says yes or no.
+        public var highest: String
+        public var isByDay: Bool
+    }
+    public struct Text: Hashable, Sendable, Codable {
+        public enum Role: String, Sendable, Codable { case title = "Title", big = "Big", body = "Body", quiet = "Quiet" }
+        public var text: String
+        public var role: Role
+        public var isAccent: Bool
+        /// The name of an SF Symbol.
+        public var icon: String?
+    }
+    public enum Trend: String, Sendable, Codable { case up = "Up", down = "Down" }
     public struct Item: Hashable, Sendable, Codable {
         public var label: String
         public var value: String
         public var note: String
         public var isPicked: Bool
+        /// The way that the note says it went.
+        public var trend: Trend?
+        /// The name of an SF Symbol.
+        public var icon: String?
     }
     public struct Table: Hashable, Sendable, Codable {
         public struct Head: Hashable, Sendable, Codable {
@@ -667,6 +759,9 @@ public struct FfiShownBoard: Hashable, Sendable, Codable {
     public var blocks: [Block]
     /// All of it in words.
     public var label: String
+    public var size: Size?
+    /// How many parts there was no room for.
+    public var left: Int?
 }
 
 extension FfiShownBoard.Shape: Codable {
@@ -681,6 +776,16 @@ extension FfiShownBoard.Shape: Codable {
         case "Steps": self = .steps(try it.field("0"))
         case "Compare": self = .compare(try it.field("0"))
         case "Checks": self = .checks(try it.field("0"))
+        case "Group": self = .group(try it.field("0"))
+        case "Chart": self = .chart(try it.field("0"))
+        case "Pie": self = .pie(try it.field("0"))
+        case "Rings": self = .rings(try it.field("0"))
+        case "Month": self = .month(try it.field("0"))
+        case "Week": self = .week(try it.field("0"))
+        case "Heat": self = .heat(try it.field("0"))
+        case "Text": self = .text(try it.field("0"))
+        case "Tags": self = .tags(try it.field("0"))
+        case "Rule": self = .rule
         default: throw it.unknown
         }
     }
@@ -695,6 +800,16 @@ extension FfiShownBoard.Shape: Codable {
         case .steps(let it): try encoder.variant("Steps") { try $0.put("0", it) }
         case .compare(let it): try encoder.variant("Compare") { try $0.put("0", it) }
         case .checks(let it): try encoder.variant("Checks") { try $0.put("0", it) }
+        case .group(let it): try encoder.variant("Group") { try $0.put("0", it) }
+        case .chart(let it): try encoder.variant("Chart") { try $0.put("0", it) }
+        case .pie(let it): try encoder.variant("Pie") { try $0.put("0", it) }
+        case .rings(let it): try encoder.variant("Rings") { try $0.put("0", it) }
+        case .month(let it): try encoder.variant("Month") { try $0.put("0", it) }
+        case .week(let it): try encoder.variant("Week") { try $0.put("0", it) }
+        case .heat(let it): try encoder.variant("Heat") { try $0.put("0", it) }
+        case .text(let it): try encoder.variant("Text") { try $0.put("0", it) }
+        case .tags(let it): try encoder.variant("Tags") { try $0.put("0", it) }
+        case .rule: try encoder.plain("Rule")
         }
     }
 }

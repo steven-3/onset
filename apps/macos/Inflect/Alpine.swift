@@ -28,6 +28,8 @@ enum Ink {
     static let blood = color(DesignTokens.Colors.blood)
     static let bloodBright = color(DesignTokens.Colors.bloodBright)
     static let bloodDeep = color(DesignTokens.Colors.bloodDeep)
+    static let showThird = color(DesignTokens.Colors.showThird)
+    static let showFourth = color(DesignTokens.Colors.showFourth)
     static let recording = color(DesignTokens.Colors.recording)
     static let success = color(DesignTokens.Colors.success)
     static let warning = color(DesignTokens.Colors.warning)

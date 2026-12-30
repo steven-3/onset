@@ -274,9 +274,10 @@ extension Behavior {
         try await settle()
         try expect(sample.items.events.map(\.title) == ["Made-up event", "Lunch with Ada"], "\(sample.items.events)")
         let added = sample.items.events[1]
-        // Until 3 at night "tomorrow" is the day that has just begun.
+        // Until three it is still the night before, and "tomorrow" is after sleeping: NIGHT_ENDS in ask/when.blood.
+        let start = Date(ms: added.start), isNight = Calendar.current.component(.hour, from: Date()) < 3
         try expect(added.end - added.start == 3_600_000 && Calendar.current.component(.hour, from: Date(ms: added.start)) == 13
-                     && Calendar.current.isDate(Date(ms: added.start), inSameDayAs: .now.addingTimeInterval(21 * 3600)))
+                     && (isNight ? Calendar.current.isDateInToday(start) : Calendar.current.isDateInTomorrow(start)))
         try expect(card?.mark == .event && card?.title == "Lunch with Ada", "\(String(describing: card))")
         try press(CoreCopy.undo)
         try await settle()

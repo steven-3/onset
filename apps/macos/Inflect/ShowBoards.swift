@@ -52,7 +52,14 @@ private struct BoardSample: Decodable {
     let name: String
     let question: String
     let answer: String
+    let json: String
     let board: FfiShownBoard
+
+    var untitled: FfiShownBoard {
+        var board = board
+        board.title = ""
+        return board
+    }
 
     /// From the folder of the repository.
     static func all() throws -> [BoardSample] {
@@ -185,6 +192,24 @@ extension SnapshotRenderer {
         }
         let samples = try BoardSample.all()
         func board(_ name: String, sources: [FfiSource] = []) -> BarPicture? { samples.first { $0.name == name }?.picture(sources: sources) }
+        /// As a kept one, which nobody was asked for.
+        func kept(_ name: String, _ title: String) -> BarPicture? {
+            guard let sample = samples.first(where: { $0.name == name }) else { return nil }
+            return BarPicture(.alert(HelperAlert(mark: .list, title: title, what: "", line: "Made on December 21. Say “update it” for new numbers.", rows: [], button: "", step: .nothing, canWait: false, canStop: false)),
+                              threads: ThreadExtras(show: .board(sample.untitled)))
+        }
+        /// What the engine says about them, after an answer that had one.
+        func widgets(_ words: String) -> BarPicture? {
+            let sample = HelperSample(nil)
+            for (name, title) in [("trip", "trip"), ("dashboard", "shop")] {
+                guard let one = samples.first(where: { $0.name == name }) else { return nil }
+                sample.say(one.question) { .answered(id: $0, answer: one.answer + "\nSHOW: " + one.json) }
+                if words.hasPrefix("Keep") { break }
+                sample.say("Keep this as my \(title) widget")
+            }
+            sample.say(words)
+            return sample.shownPicture()
+        }
         let pages = [FfiSource(host: "example.com", url: "https://example.com/a", label: "Open example.com"), FfiSource(host: "fares.example.org", url: "https://fares.example.org", label: "Open fares.example.org")]
         var long = HelperSample.week()
         long.events += [AgendaSample.event(2, "20:00", "Wednesday night: trash + bottles/cans/paper to the curb"), AgendaSample.event(1, "15:30", "Donaudampfschifffahrtsgesellschaft")]
@@ -206,6 +231,14 @@ extension SnapshotRenderer {
             ("board-compare", [board("flights"), board("fares", sources: pages), board("three"), board("rows")]),
             ("board-amounts", [board("bars"), board("line"), board("spending"), board("numbers")]),
             ("board-steps", [board("steps"), board("plan"), board("checklist"), board("long")]),
+            ("widget-days", [board("month"), board("hours"), board("heat"), board("habits")]),
+            ("widget-charts", [board("stacked"), board("lines"), board("columns"), board("columns-one")]),
+            ("widget-parts", [board("rings"), board("pie"), board("broken"), board("habit-tiles")]),
+            ("widget-mixed", [board("dashboard"), board("trip")]),
+            ("widget-long", [board("words"), board("toomuch")]),
+            ("widget-large", [board("large"), kept("trip", "Lisbon"), kept("columns-one", "Steps")]),
+            ("widget-chat", [inChat(board("dashboard")), inChat(board("month"))]),
+            ("widget-words", [widgets("Keep this as my trip widget"), widgets("What widgets do I have?"), widgets("Show my gym widget"), widgets("Forget the trip widget")]),
             ("board-chat", [inChat(board("fares")), inChat(board("line")), inChat(board("steps")), inChat(board("flights"))]),
             ("week-columns", [turned("What’s on this week?"), turned("What’s on this week?", full), turned("What’s on this week?", long), turned("What’s on this weekend?")]),
             ("week-columns-chat", [inChat(turned("What’s on this week?", long)), inChat(asked("What’s on this week?", long)), inChat(asked("What’s next?", AgendaItems(events: [AgendaSample.event(0, "10:30", "Design review"), AgendaSample.event(0, "20:00", "Wednesday night: trash + bottles/cans/paper to the curb"), AgendaSample.event(1, "9:00", "Dentist")])))]),
@@ -353,13 +386,13 @@ extension SnapshotRenderer {
         for (name, cards) in boards {
             for screen in [display, book] {
                 let notch = screen.notch?.size
-                try write(to: directory, name: name + (notch == nil ? "" : "-notch"), size: CGSize(width: 1160, height: 960), scheme: .dark) {
+                try write(to: directory, name: name + (notch == nil ? "" : "-notch"), size: CGSize(width: 1304, height: 960), scheme: .dark) {
                     HStack(alignment: .top, spacing: Space.section) {
                         ForEach(0..<2, id: \.self) { column in
                             VStack(spacing: Space.section) {
                                 ForEach(cards.indices.filter { $0 % 2 == column }, id: \.self) { index in
                                     if let bar = cards[index] {
-                                        (notch.map { bar.around($0) } ?? bar).fixedSize().frame(width: 544, alignment: .top).padding(.bottom, Space.section)
+                                        (notch.map { bar.around($0) } ?? bar).fixedSize().frame(width: DesignTokens.Bar.alertWide + Space.row, alignment: .top).padding(.bottom, Space.section)
                                             .background(Onset.canvas.padding(.top, notch?.height ?? Space.section)).background(Onset.inset)
                                     }
                                 }

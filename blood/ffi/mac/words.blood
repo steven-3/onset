@@ -233,6 +233,7 @@ fn call_about_words(what: str, input: [u8], to: onset.ffi.host.Reply) -> i32 nee
             to.say(onset.core.copy.format_delivery_confirmation(it.pasted, it.app_name, it.style))
         }
         "helper_connected" => to.say(onset.core.copy.helper_connected(onset.ffi.mac.calls.read(input)?))
+        "widget_left" => to.say(onset.core.copy.widget_left(onset.ffi.mac.calls.read(input)?))
         "helper_more" => to.say(onset.core.copy.helper_more(onset.ffi.mac.calls.read(input)?))
         "helper_waiting_count" => to.say(onset.core.copy.helper_waiting_count(onset.ffi.mac.calls.read(input)?))
         _ => call_about_models(what, input, to)?

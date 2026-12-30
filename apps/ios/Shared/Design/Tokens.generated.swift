@@ -40,6 +40,8 @@ nonisolated enum Tokens {
         static let blood = ColorPair(light: 0xB4121F, dark: 0xE22A42)
         static let bloodBright = ColorPair(light: 0xE5303B, dark: 0xFF5A5F)
         static let bloodDeep = ColorPair(light: 0x6E0A14, dark: 0x5A0A12)
+        static let showThird = ColorPair(light: 0x8F2E3B, dark: 0x8F2E3B)
+        static let showFourth = ColorPair(light: 0x6A6D74, dark: 0x6A6D74)
         static let recording = ColorPair(light: 0xE5372E, dark: 0xFF5A52)
         static let success = ColorPair(light: 0x19713F, dark: 0x6CC892)
         static let warning = ColorPair(light: 0x8A5A00, dark: 0xF0B95A)

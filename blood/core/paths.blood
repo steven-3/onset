@@ -53,6 +53,9 @@ pub fn DataPaths.usage_path(p: DataPaths) -> str { join(p.local_root, "model-usa
 /// What the user told Buddy to remember.
 pub fn DataPaths.facts_path(p: DataPaths) -> str { join(p.local_root, "buddy-facts.json") }
 
+/// The widgets that the user keeps.
+pub fn DataPaths.widgets_path(p: DataPaths) -> str { join(p.local_root, "buddy-widgets.json") }
+
 /// Where builds up to settings schema 2 kept History, as one JSON document.
 pub fn DataPaths.legacy_history_path(p: DataPaths) -> str { join(p.local_root, "history.json") }
 

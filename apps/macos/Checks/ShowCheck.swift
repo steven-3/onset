@@ -54,6 +54,7 @@ extension Behavior {
         try await checkShownShot()
         try await checkRecall()
         try await checkSpending()
+        try await checkWidgets()
         try await checkMac()
         try await checkMusic()
     }
@@ -309,6 +310,61 @@ extension Behavior {
         precondition(models.blocks.count == 2 && engine.questions.isEmpty, "\(engine.questions)")
         try await buddy.escape()
         print("PASS what the services cost: nothing yet, today, by model, and no service asked")
+    }
+
+    /// A widget that a service put together is drawn, kept without asking anybody, and there for a new Buddy, as after a
+    /// new start.
+    private static func checkWidgets() async throws {
+        guard let home = ProcessInfo.processInfo.environment["INFLECT_HOME"], !home.isEmpty else { throw EngineFailure(message: "This check needs a folder of its own") }
+        let file = URL(fileURLWithPath: home).appendingPathComponent("buddy-widgets.json")
+        try? FileManager.default.removeItem(at: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        func buddy(_ price: String) -> Shown {
+            let buddy = Shown()
+            buddy.engine.settings.providers = [ProviderConfig(id: "made-up", name: "Made-up", kind: .openAiCompatible(baseUrl: "https://a.example/v1", model: "m", key: nil))]
+            buddy.engine.settings.helper.answers = "made-up"
+            let line = #"SHOW: {"title":"Costs","row":[{"type":"ring","label":"Saved","value":"$300","of":"$400"},{"type":"pie","items":[{"label":"Rent","value":"PRICE"},{"label":"Food","value":"$310"}]}]}"#
+            buddy.engine.answer = { .answered(id: $0, answer: "Most of it is rent.\n" + line.replacing("PRICE", with: price)) }
+            buddy.agent.settingsChanged()
+            return buddy
+        }
+        func parts(_ buddy: Shown) throws -> FfiShownBoard.Group {
+            guard case .board(let board)? = buddy.threads.show, case .group(let group)? = board.blocks.first?.shape else { throw EngineFailure(message: "No widget: \(String(describing: buddy.card))") }
+            return group
+        }
+        let first = buddy("$900")
+        try await first.say("What did my made-up flat cost?")
+        let row = try parts(first)
+        precondition(row.flow == .row && row.parts.count == 2)
+        precondition(first.spoken.contains("Rent, $900") && first.spoken.contains("Saved, $300 of $400") && !first.spoken.contains("SHOW"), first.spoken)
+        // The larger one stands on a wider card, and all of it stays on that.
+        let small = first.view.map { CGSize(width: $0.displayed.width, height: $0.displayed.height) } ?? .zero
+        try await first.say("Make it bigger")
+        let large = first.view.map { CGSize(width: $0.displayed.width, height: $0.displayed.height) } ?? .zero
+        precondition(large.width > small.width && large.height > small.height && first.card?.line == "Most of it is rent.", "\(small) \(large) \(String(describing: first.card))")
+        try await first.say("Save this as my budget widget")
+        precondition(first.card?.title == "Kept as “Budget”" && first.engine.questions.count == 1, "\(String(describing: first.card))")
+        precondition(FileManager.default.fileExists(atPath: file.path))
+        try await first.escape()
+        first.agent.stop()
+
+        let later = buddy("$950")
+        defer { later.agent.stop() }
+        try await later.say("What widgets do I have?")
+        precondition(later.card?.rows.map(\.title) == ["Budget"], "\(String(describing: later.card))")
+        try await later.say("Show my budget widget")
+        precondition(later.card?.title == "Budget" && later.card?.line == "Made today." && later.engine.questions.isEmpty, "\(String(describing: later.card))")
+        let same = try parts(later)
+        precondition(same.parts.count == 2 && later.spoken.contains("Rent, $900"), later.spoken)
+        try await later.say("Update it")
+        precondition(later.engine.questions.count == 1 && later.engine.questions[0].contains("What did my made-up flat cost?") && later.spoken.contains("Rent, $950"), later.spoken)
+        try await later.say("Show my budget widget")
+        precondition(later.spoken.contains("Rent, $950") && later.engine.questions.count == 1, later.spoken)
+        try await later.say("Forget the budget widget")
+        try await later.say("What widgets do I have?")
+        precondition(later.card?.title == "No widgets yet", "\(String(describing: later.card))")
+        try await later.escape()
+        print("PASS a widget is drawn, made bigger, kept, shown by a new Buddy, renewed and forgotten")
     }
 
     private static func checkMac() async throws {

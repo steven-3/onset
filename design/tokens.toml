@@ -40,6 +40,10 @@ toggle_off = { light = 0xC6C9CF, dark = 0x43464D }
 blood = { light = 0xB4121F, dark = 0xE22A42 }
 blood_bright = { light = 0xE5303B, dark = 0xFF5A5F }
 blood_deep = { light = 0x6E0A14, dark = 0x5A0A12 }
+# The third and fourth series of a chart on the card of Buddy, after blood and bar_muted. Each stands apart from the one
+# before it, also for people who see no red or green.
+show_third = { light = 0x8F2E3B, dark = 0x8F2E3B }
+show_fourth = { light = 0x6A6D74, dark = 0x6A6D74 }
 
 # Red dot: the microphone is open. Nothing else uses it.
 recording = { light = 0xE5372E, dark = 0xFF5A52 }
@@ -256,6 +260,19 @@ show_drop = 30.0           # a place on the map
 show_row = 28.0            # a row of a table, between two hairlines
 show_rule = 2.0            # above each of the things that are compared
 show_event = 6.0           # around the words of an event in a column
+show_ring = 72.0           # how far something is to its goal
+show_pie = 96.0            # the parts of a whole
+show_stroke = 8.0          # the line of a ring
+show_chart = 96.0          # standing bars and several lines
+show_column = 24.0         # a standing bar is never wider
+show_cell = 14.0           # a day in a grid of many weeks
+show_habit = 20.0          # a cell in a grid with names
+show_date = 26.0           # a day in the calendar of a month
+show_hour = 24.0           # an hour of a week
+show_hours = 288.0         # the most that all hours of a week are high
+show_tag = 22.0
+show_least = 132.0         # words beside a picture need as much
+show_most = 620.0          # no visual of an answer is higher
 shadow_drop = 6.0
 shadow_blur = 18.0
 shadow_alpha = 0.32

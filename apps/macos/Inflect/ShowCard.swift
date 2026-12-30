@@ -144,6 +144,32 @@ struct ShowLayout {
             path.stroke()
         }
 
+        /// A part of a ring, clockwise from the top. `from` and `to` are parts of the whole way around.
+        func arc(_ center: CGPoint, radius: CGFloat, from: Double, to: Double, width: CGFloat, color: NSColor, isRound: Bool = false) {
+            guard to > from else { return }
+            color.withAlphaComponent(color.alphaComponent * reveal(center.y + radius)).setStroke()
+            let path = NSBezierPath()
+            path.appendArc(withCenter: CGPoint(x: card.minX + center.x, y: card.maxY - center.y), radius: radius - width / 2,
+                           startAngle: 90 - 360 * from, endAngle: 90 - 360 * min(to, from + 0.9999), clockwise: true)
+            path.lineWidth = width
+            path.lineCapStyle = isRound ? .round : .butt
+            path.stroke()
+        }
+
+        /// A standing bar: round at its upper end alone.
+        func column(_ frame: CGRect, _ color: NSColor, radius: CGFloat) {
+            let frame = place(frame), radius = min(radius, frame.width / 2, frame.height)
+            color.withAlphaComponent(color.alphaComponent * reveal(card.maxY - frame.minY)).setFill()
+            let path = NSBezierPath()
+            path.move(to: frame.origin)
+            path.line(to: CGPoint(x: frame.minX, y: frame.maxY - radius))
+            path.appendArc(withCenter: CGPoint(x: frame.minX + radius, y: frame.maxY - radius), radius: radius, startAngle: 180, endAngle: 90, clockwise: true)
+            path.appendArc(withCenter: CGPoint(x: frame.maxX - radius, y: frame.maxY - radius), radius: radius, startAngle: 90, endAngle: 0, clockwise: true)
+            path.line(to: CGPoint(x: frame.maxX, y: frame.minY))
+            path.close()
+            path.fill()
+        }
+
         /// A picture of whole cells, see `Dither`.
         func dots(_ image: CGImage, in frame: CGRect) {
             context.saveGState()

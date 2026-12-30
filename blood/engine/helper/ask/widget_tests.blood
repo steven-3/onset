@@ -1,0 +1,175 @@
+/// What becomes of the widgets that models write, in the shapes they really use.
+namespace onset.engine.helper.ask.widget
+
+priv fn board_of(json: str) -> onset.engine.helper.ask.board.Board { onset.engine.helper.ask.board.read(json) ?? onset.engine.helper.ask.board.Board { title: "", blocks: [], label: "none" } }
+
+/// "row(rings, pie), line"
+priv fn sketch(blocks: [onset.engine.helper.ask.board.Block]) -> str { std.text.join([one(it.shape) for it in blocks], ", ") }
+
+priv fn one(shape: onset.engine.helper.ask.board.Shape) -> str {
+    match shape {
+        .Numbers(all) => "numbers ${all.len()}"
+        .Rows(all) => "rows ${all.len()}"
+        .Table(it) => "table ${it.heads.len()}x${it.rows.len()}"
+        .Bars(all) => "bars ${all.len()}"
+        .Line(all) => "line ${all.len()}"
+        .Steps(all) => "steps ${all.len()}"
+        .Compare(all) => "compare ${all.len()}"
+        .Checks(all) => "checks ${all.len()}"
+        .Group(it) => "${match it.flow { .Row => "row", .Column => "column", .Grid => "grid" }}(${sketch(it.parts)})"
+        .Chart(it) => "${match it.kind { .Columns => "columns", .Stacked => "stacked", .Lines => "lines" }} ${it.series.len()}x${it.labels.len()}"
+        .Pie(all) => "pie ${all.len()}"
+        .Rings(all) => "rings ${all.len()}"
+        .Month(it) => "month ${it.name} ${it.marks.len()}"
+        .Week(it) => "week ${it.days.len()} ${it.from}-${it.to} ${it.slots.len()}"
+        .Heat(it) => "heat ${it.rows.len()}x${it.columns.len()}"
+        .Text(it) => match it.role { .Title => "title", .Big => "big", .Body => "text", .Quiet => "quiet" }
+        .Tags(all) => "tags ${all.len()}"
+        .Rule => "rule"
+    }
+}
+
+priv const RENT: str = "{\"label\":\"Rent\",\"value\":\"$900\"},{\"label\":\"Food\",\"value\":\"$310\"},{\"label\":\"Fun\",\"value\":\"$90\"}"
+priv const TWO: str = "\"labels\":[\"Jan\",\"Feb\",\"Mar\"],\"series\":[{\"name\":\"Rent\",\"values\":[900,900,950]},{\"name\":\"Food\",\"values\":[310,280,300]}]"
+
+test "each part is read in the shapes that models write" {
+    for (json, meant) in [
+        // Standing bars
+        ("{\"type\":\"columns\",\"items\":[$RENT]}", "columns 1x3"), ("{\"type\":\"Column Chart\",\"items\":[$RENT]}", "columns 1x3"), ("{\"type\":\"columns\",\"labels\":[\"a\",\"b\"],\"values\":[1,2]}", "columns 1x2")
+        ("{\"type\":\"columns\",$TWO}", "columns 2x3"), ("{\"type\":\"bar\",$TWO}", "columns 2x3"), ("{\"type\":\"stacked\",$TWO,\"unit\":\"$\"}", "stacked 2x3"), ("{\"type\":\"bar\",\"stacked\":true,$TWO}", "stacked 2x3"), ("{\"type\":\"stacked-bar\",$TWO}", "stacked 2x3")
+        // As Chart.js and Recharts have it
+        ("{\"type\":\"bar\",\"data\":{\"labels\":[\"Jan\",\"Feb\"],\"datasets\":[{\"label\":\"Rent\",\"data\":[900,900]},{\"label\":\"Food\",\"data\":[310,280]}]}}", "columns 2x2")
+        ("{\"type\":\"stacked\",\"items\":[{\"label\":\"Jan\",\"Rent\":900,\"Food\":310},{\"label\":\"Feb\",\"Rent\":900,\"Food\":280}]}", "stacked 2x2"), ("{\"type\":\"stacked\",\"data\":[{\"month\":\"Jan\",\"Rent\":\"$900\"},{\"month\":\"Feb\",\"Rent\":\"$900\",\"Food\":\"$280\"}]}", "stacked 2x2")
+        ("{\"type\":\"stacked\",\"items\":[{\"label\":\"Jan\",\"values\":{\"Rent\":900,\"Food\":310}},{\"label\":\"Feb\",\"values\":{\"Rent\":900,\"Food\":280}}]}", "stacked 2x2")
+        // Lines
+        ("{\"type\":\"lines\",$TWO}", "lines 2x3"), ("{\"type\":\"line\",$TWO}", "lines 2x3"), ("{\"type\":\"area\",$TWO}", "lines 2x3"), ("{\"type\":\"area\",\"items\":[$RENT]}", "line 3"), ("{\"type\":\"chart\",\"kind\":\"line\",\"items\":[$RENT]}", "line 3")
+        ("{\"type\":\"line\",\"series\":[{\"name\":\"Oslo\",\"points\":[{\"label\":\"Mon\",\"value\":\"3°\"},{\"label\":\"Tue\",\"value\":\"4°\"},{\"label\":\"Wed\",\"value\":\"-1°\"}]},{\"name\":\"Rome\",\"points\":[12,14,13]}]}", "lines 2x3")
+        // Shares and goals
+        ("{\"type\":\"pie\",\"items\":[$RENT]}", "pie 3"), ("{\"type\":\"donut\",\"slices\":[$RENT]}", "pie 3"), ("{\"type\":\"chart\",\"chart\":\"pie\",\"items\":[$RENT]}", "pie 3"), ("{\"type\":\"pie\",\"labels\":[\"a\",\"b\"],\"values\":[30,70]}", "pie 2")
+        ("{\"type\":\"ring\",\"items\":[{\"label\":\"Move\",\"value\":420,\"of\":600}]}", "rings 1"), ("{\"type\":\"gauge\",\"label\":\"Battery\",\"value\":\"72%\"}", "rings 1"), ("{\"type\":\"ring\",\"value\":0.72}", "rings 1"), ("{\"type\":\"rings\",\"items\":[{\"label\":\"Read\",\"value\":\"3 of 5\"},{\"label\":\"Run\",\"value\":\"2/3\"}]}", "rings 2")
+        ("{\"type\":\"progress\",\"label\":\"Saved\",\"value\":\"$300\",\"goal\":\"$400\"}", "bars 1"), ("{\"type\":\"progress\",\"items\":[{\"label\":\"Saved\",\"value\":300,\"max\":400,\"unit\":\"$\"},{\"label\":\"Read\",\"value\":\"80%\"}]}", "bars 2")
+        // Days
+        ("{\"type\":\"month\",\"month\":\"2026-12\",\"days\":[{\"day\":24,\"label\":\"Flight\"},25]}", "month December 2026 2"), ("{\"type\":\"calendar\",\"month\":\"March 2027\",\"events\":[{\"date\":\"2027-03-04\",\"title\":\"Dentist\"}]}", "month March 2027 1")
+        ("{\"type\":\"calendar\",\"month\":3,\"year\":2027,\"days\":[1]}", "month March 2027 1"), ("{\"type\":\"calendar\",\"items\":[{\"date\":\"2027-03-04\",\"label\":\"Dentist\"},{\"from\":\"2027-03-20\",\"to\":\"2027-04-02\",\"label\":\"Trip\"},{\"date\":\"2027-05-01\",\"label\":\"Far\"}]}", "month March 2027 2")
+        ("{\"type\":\"week\",\"items\":[{\"day\":\"Mon\",\"start\":\"9:00\",\"end\":\"10:30\",\"label\":\"Gym\"},{\"day\":\"Sat\",\"time\":\"2pm - 6 pm\",\"label\":\"Hike\"}]}", "week 6 9-18 2")
+        ("{\"type\":\"week\",\"events\":[{\"start\":\"2027-03-01T09:00\",\"end\":\"2027-03-01T10:00\",\"title\":\"Standup\"},{\"date\":\"2027-03-03\",\"start\":\"14:00\",\"duration\":\"90 min\",\"title\":\"Review\"}]}", "week 3 9-16 2")
+        ("{\"type\":\"week\",\"days\":[{\"day\":\"Monday\",\"items\":[{\"time\":\"8:00\",\"label\":\"Run\"}]},{\"day\":\"Friday\",\"items\":[{\"time\":\"19:00\",\"label\":\"Cinema\"}]}]}", "week 5 8-20 2")
+        ("{\"type\":\"heat\",\"from\":\"2026-12-01\",\"values\":[0,1,2,0,3,1,0,2,2,4]}", "heat 7x2"), ("{\"type\":\"heatmap\",\"days\":[{\"date\":\"2026-12-01\",\"value\":2},{\"date\":\"2026-12-20\",\"value\":1}]}", "heat 7x3")
+        ("{\"type\":\"habits\",\"columns\":[\"Mon\",\"Tue\",\"Wed\"],\"rows\":[{\"label\":\"Run\",\"values\":[true,false,true]},{\"label\":\"Read\",\"values\":[\"x\",\"\",\"x\"]}]}", "heat 2x3"), ("{\"type\":\"heat\",\"columns\":[\"Mon\",\"Tue\"],\"rows\":[[\"Run\",1,0],[\"Read\",1]]}", "heat 2x2")
+        // Words
+        ("{\"blocks\":[{\"type\":\"text\",\"text\":\"Hello\",\"role\":\"title\"},{\"type\":\"caption\",\"text\":\"Quiet\"},{\"type\":\"divider\"},{\"type\":\"tags\",\"items\":[\"Vegan\",{\"label\":\"20 min\"}]},{\"type\":\"big\",\"text\":\"42 km\"},{\"type\":\"icon\",\"name\":\"plane\"},{\"type\":\"number\",\"label\":\"Steps\",\"value\":8421,\"change\":\"+4%\"}]}", "title, quiet, rule, tags 2, big, text, numbers 1")
+    ] {
+        let got = sketch(board_of(json).blocks)
+        std.test.assert_eq("$json is $got", got, meant)
+    }
+}
+
+test "what does not fit becomes the nearest simpler thing" {
+    for (json, meant) in [
+        // Less than nothing has no bar, two points are no line, and a word is no amount.
+        ("{\"type\":\"columns\",\"items\":[{\"label\":\"a\",\"value\":-2},{\"label\":\"b\",\"value\":3},{\"label\":\"c\",\"value\":1}]}", "line 3"), ("{\"type\":\"lines\",\"labels\":[\"a\",\"b\"],\"series\":[{\"name\":\"x\",\"values\":[1,2]},{\"name\":\"y\",\"values\":[2,1]}]}", "columns 2x2")
+        ("{\"type\":\"columns\",\"items\":[{\"label\":\"a\",\"value\":\"much\"},{\"label\":\"b\",\"value\":\"little\"}]}", "rows 2"), ("{\"type\":\"stacked\",\"items\":[$RENT]}", "columns 1x3")
+        ("{\"type\":\"pie\",\"items\":[{\"label\":\"a\",\"value\":-2},{\"label\":\"b\",\"value\":3}]}", "rows 2"), ("{\"type\":\"pie\",\"items\":[{\"label\":\"a\",\"value\":3}]}", "rows 1")
+        ("{\"type\":\"ring\",\"items\":[{\"label\":\"Weight\",\"value\":\"80 kg\"}]}", "numbers 1"), ("{\"type\":\"rings\",\"items\":[{\"value\":\"1/5\"},{\"value\":\"2/5\"},{\"value\":\"3/5\"},{\"value\":\"4/5\"},{\"value\":\"5/5\"}]}", "bars 5")
+        // Nobody knows which year, or at what time.
+        ("{\"type\":\"month\",\"month\":\"March\",\"days\":[{\"day\":4,\"label\":\"Dentist\"}]}", "steps 1"), ("{\"type\":\"week\",\"items\":[{\"day\":\"Mon\",\"label\":\"Gym\"},{\"day\":\"Tue\",\"label\":\"Rest\"}]}", "steps 2"), ("{\"type\":\"heat\",\"items\":[{\"label\":\"Run\",\"value\":3}]}", "rows 1")
+        ("{\"type\":\"hologram\",\"items\":[$RENT]}", "rows 3")
+    ] {
+        let got = sketch(board_of(json).blocks)
+        std.test.assert_eq("$json is $got", got, meant)
+    }
+    for json in ["{\"type\":\"divider\"}", "{\"blocks\":[{\"type\":\"text\",\"text\":\"Only words\"},{\"type\":\"tags\",\"items\":[\"a\"]}]}", "{\"row\":[]}", "{\"type\":\"month\",\"month\":\"2026-13\"}", "{\"type\":\"pie\"}", "{\"type\":\"ring\"}", "{\"type\":\"heat\",\"values\":[]}", "{\"type\":\"week\",\"items\":[]}"] { assert onset.engine.helper.ask.board.read(json) is .None }
+}
+
+test "groups hold parts and other groups" {
+    let pie = "{\"type\":\"pie\",\"items\":[$RENT]}"
+    let ring = "{\"type\":\"ring\",\"label\":\"Saved\",\"value\":\"$300\",\"of\":\"$400\"}"
+    for (json, meant) in [
+        ("{\"row\":[$ring,$pie]}", "row(rings 1, pie 3)"), ("{\"title\":\"Money\",\"blocks\":[{\"row\":[$ring,{\"column\":[$pie,{\"type\":\"text\",\"text\":\"Well done\"}]}]},{\"type\":\"rows\",\"items\":[$RENT]}]}", "row(rings 1, column(pie 3, text)), rows 3")
+        ("{\"type\":\"row\",\"items\":[$ring,$pie]}", "row(rings 1, pie 3)"), ("{\"type\":\"grid\",\"children\":[$ring,$ring,$ring]}", "grid(rings 1, rings 1, rings 1)"), ("{\"type\":\"dashboard\",\"blocks\":[$ring,$pie]}", "grid(rings 1, pie 3)")
+        // A list and a table go by the same names.
+        ("{\"type\":\"row\",\"items\":[$RENT]}", "rows 3"), ("{\"type\":\"grid\",\"columns\":[\"a\",\"b\"],\"rows\":[[1,2]]}", "table 2x1")
+        ("{\"row\":[$ring]}", "rings 1"), ("{\"blocks\":[{\"type\":\"card\",\"title\":\"This month\",\"items\":[$pie]}]}", "column(title, pie 3)"), ("{\"type\":\"card\",\"title\":\"This month\",\"items\":[$pie]}", "pie 3"), ("{\"title\":\"Money\",\"row\":[$ring,$pie]}", "row(rings 1, pie 3)"), ("{\"row\":[\"Saved\",$ring]}", "row(text, rings 1)")
+        ("{\"row\":[$ring,$ring,$ring,$ring,$ring]}", "grid(rings 1, rings 1, rings 1, rings 1, rings 1)")
+        // Too deep
+        ("{\"row\":[{\"column\":[{\"row\":[{\"column\":[$ring,{\"row\":[$pie,$pie]}]},$ring]},$ring]},$ring]}", "row(column(row(rings 1, pie 3, pie 3, rings 1), rings 1), rings 1)")
+    ] {
+        let got = sketch(board_of(json).blocks)
+        std.test.assert_eq("$json is $got", got, meant)
+    }
+    let money = board_of("{\"title\":\"Money\",\"size\":\"large\",\"row\":[$ring,$pie]}")
+    std.test.assert_eq("words", onset.engine.helper.ask.board.words(money), "Shown with it as a row of (rings and a pie): Money. Saved, $300 of $400. Rent, $900, 69%. Food, $310, 24%. Fun, $90, 7%")
+    assert money.size == .Some(.Large)
+    let many = board_of("{\"blocks\":[${std.text.join([ring.clone() for _ in 0..4], ",")},{\"row\":[$pie,$pie]},{\"type\":\"month\",\"month\":\"2026-12\",\"days\":[1]}]}")
+    std.test.assert_eq("too much", sketch(many.blocks), "rings 1, rings 1, rings 1, rings 1, row(pie 3, pie 3)")
+    assert many.left == .Some(1)
+    assert lines_of(many.blocks, .Column) <= MOST_LINES + 1
+    let small = board_of("{\"row\":[{\"column\":[${std.text.join(["{\"type\":\"text\",\"text\":\"a\"}" for _ in 0..20], ",")}]},$pie]}")
+    assert small.label.contains("9 parts left out")
+}
+
+test "charts know what is highest, what it comes to and where nothing is known" {
+    let .Chart(stacked) = board_of("{\"type\":\"stacked\",\"unit\":\"$\",$TWO}").blocks[0].shape else { assert false }
+    std.test.assert_eq("totals ${std.json.encode(stacked)}", std.text.join(stacked.totals, " "), "$$1,210 $$1,180 $$1,250")
+    assert stacked.totals == ["$$1,210", "$$1,180", "$$1,250"] && stacked.series[0].values[0] == "$$900" && stacked.series[0].heights[2] + stacked.series[1].heights[2] == 1.0
+    let .Chart(lines) = board_of("{\"type\":\"lines\",\"labels\":[\"a\",\"b\",\"c\"],\"series\":[{\"name\":\"x\",\"values\":[-2,null,3]},{\"values\":[0,8,\"–\"]}]}").blocks[0].shape else { assert false }
+    assert lines.series[0].heights == [0.0, 0.0, 0.5] && lines.series[0].values == ["-2", "", "3"] && lines.series[1].name == "2" && lines.series[1].heights[1] == 1.0 && lines.series[1].values[2] == ""
+    std.test.assert_eq("label", board_of("{\"type\":\"columns\",$TWO}").label, "Rent: Jan 900, Feb 900, Mar 950. Food: Jan 310, Feb 280, Mar 300")
+    for (texts, sum, meant) in [(["$900", "$310.50"], 1210.5f64, "$1,210.50"), (["12 km", "3.5 km"], 15.5, "15.5 km"), (["2 h", "3 h"], 5.0, ""), (["$3", "€4"], 7.0, ""), (["1.234,50 €", "3 €"], 5.0, ""), (["40%", "60%"], 100.0, "100%")] { std.test.assert_eq("${texts[0]} is ${like(texts, sum) ?? "none"}", like(texts, sum) ?? "", meant) }
+    let many = std.text.join(["{\"label\":\"T$i\",\"value\":\"$i km\"}" for i in 1..9], ",")
+    let .Pie(slices) = board_of("{\"type\":\"pie\",\"items\":[$many]}").blocks[0].shape else { assert false }
+    assert slices.len() == MOST_SLICES && slices[0].label == "T5" && slices[4].label == onset.core.copy.WIDGET_REST && slices[4].value == "10 km" && slices[4].percent == "28%"
+    let .Rings(rings) = board_of("{\"type\":\"ring\",\"items\":[{\"label\":\"Move\",\"value\":700,\"of\":600,\"unit\":\"kcal\"},{\"label\":\"Battery\",\"value\":72}]}").blocks[0].shape else { assert false }
+    assert rings[0].share == 1.0 && rings[0].value == "700 kcal" && rings[0].goal == "of 600 kcal" && rings[1].share == 0.72 && rings[1].value == "72%"
+}
+
+test "days stand where a calendar has them" {
+    let .Month(december) = board_of("{\"type\":\"month\",\"month\":\"2026-12\",\"days\":[{\"day\":31,\"label\":\"Party\"},{\"from\":24,\"to\":\"2027-01-02\",\"label\":\"Trip\"},40]}").blocks[0].shape else { assert false }
+    // December 1, 2026 is a Tuesday.
+    assert december.before == 1 && december.days == 31 && december.marks == [Mark { from: 24, to: 31, label: "Trip" }, Mark { from: 31, to: 31, label: "Party" }]
+    let .Month(february) = board_of("{\"type\":\"month\",\"month\":\"Feb 2028\",\"days\":[29,30]}").blocks[0].shape else { assert false }
+    assert february.days == 29 && february.marks.len() == 1
+    let .Week(week) = board_of("{\"type\":\"week\",\"items\":[{\"day\":\"Tue\",\"start\":\"9 am\",\"end\":\"11am\",\"label\":\"A\"},{\"day\":\"Tuesday\",\"start\":\"10:00\",\"end\":\"12:00\",\"label\":\"B\"},{\"day\":\"Tue\",\"start\":\"11:00\",\"label\":\"C\"},{\"day\":\"Tue\",\"start\":\"23:00\",\"end\":\"1:00\",\"label\":\"D\"}]}").blocks[0].shape else { assert false }
+    assert week.days == ["Mon", "Tue", "Wed", "Thu", "Fri"] && week.from == 9 && week.to == 24
+    std.test.assert_eq("lanes", std.text.join(["${it.label}${it.day}${it.lane}/${it.lanes} ${it.start}-${it.end}" for it in week.slots], ", "), "A10/2 540-660, B11/2 600-720, C10/2 660-720, D10/1 1380-1440")
+    let .Heat(heat) = board_of("{\"type\":\"heat\",\"from\":\"2026-11-26\",\"unit\":\"km\",\"values\":[5,0,10,0,0,2]}").blocks[0].shape else { assert false }
+    assert heat.columns == ["Nov", "Dec"] && heat.highest == "10 km" && heat.rows[3].cells == [0.5, -1.0] && heat.rows[5].cells[0] == 1.0 && heat.rows[1].cells == [-1.0, 0.2] && heat.rows[0].cells == [-1.0, 0.0]
+}
+
+test "nothing that a model writes for a widget stops Onset" {
+    let example = "{\"title\":\"Größe\",\"blocks\":[{\"row\":[{\"type\":\"month\",\"month\":\"2026-12\",\"days\":[{\"day\":24,\"to\":26,\"label\":\"é\"}]},{\"type\":\"week\",\"items\":[{\"day\":\"Mon\",\"start\":\"9:00\",\"end\":\"10:30\",\"label\":\"Gym\"}]}]},{\"type\":\"stacked\",$TWO},{\"type\":\"heat\",\"from\":\"2026-12-01\",\"values\":[1,2,3e999]},{\"grid\":[{\"type\":\"ring\",\"value\":0.7},{\"type\":\"pie\",\"items\":[$RENT]}]}]}"
+    let bytes = std.bytes.of_str(example)
+    let signs = std.bytes.of_str("{}[]\",:\\0-9e. aT")
+    let seed: u64 = 11
+    let read: u64 = 0
+    for round in 0..4_000 {
+        let changed = bytes.clone()
+        for _ in 0..1 + round % 5 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+            changed[(seed >> 33) % changed.len()] = signs[(seed >> 20) % signs.len()]
+        }
+        if round % 3 == 0 { changed.truncate((seed >> 40) % changed.len()) }
+        let text = std.text.from_utf8(changed) catch { std.Malformed { .. } => continue }
+        if onset.engine.helper.ask.board.read(text) is .Some(board) {
+            for block in board.blocks { check(block.shape) }
+            assert !onset.engine.helper.ask.board.words(board).is_empty()
+            read += 1
+        }
+    }
+    // Close to half of them are read, and a third is cut off anywhere.
+    assert read > 1_000
+}
+
+/// What the app counts on when it draws.
+priv fn check(shape: onset.engine.helper.ask.board.Shape) {
+    match shape {
+        .Group(it) => for part in it.parts { check(part.shape) }
+        .Chart(it) => for one in it.series { assert one.values.len() == it.labels.len() && one.heights.len() == it.labels.len() && one.heights.all({ h => h >= 0.0 && h <= 1.0 }) }
+        .Pie(all) => assert all.all({ it => it.share >= 0.0 && it.share <= 1.0 })
+        .Rings(all) => assert all.all({ it => it.share >= 0.0 && it.share <= 1.0 })
+        .Month(it) => assert it.before < 7 && it.days >= 28 && it.days <= 31 && it.marks.all({ mark => mark.from >= 1 && mark.from <= mark.to && mark.to <= it.days })
+        .Week(it) => assert it.days.len() <= 7 && it.from < it.to && it.to <= 24 && it.slots.all({ slot => slot.day < it.days.len() && slot.start < slot.end && slot.start >= it.from * 60 && slot.end <= it.to * 60 && slot.lane < slot.lanes })
+        .Heat(it) => for row in it.rows { assert row.cells.len() == it.columns.len() && row.cells.all({ c => c <= 1.0 }) }
+        _ => ()
+    }
+}

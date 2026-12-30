@@ -1,0 +1,180 @@
+/// Keeping a widget, showing it again, and which words do that.
+namespace onset.engine.helper.ask.shelf
+
+priv const MINUTE: u64 = 60 * 1000
+priv const DAY: u64 = 24 * 60 * MINUTE
+priv const MONEY: str = "You spent $1,210.\nSHOW: {\"title\":\"This month\",\"row\":[{\"type\":\"ring\",\"label\":\"Saved\",\"value\":\"$300\",\"of\":\"$400\"},{\"type\":\"pie\",\"items\":[{\"label\":\"Rent\",\"value\":\"$900\"},{\"label\":\"Food\",\"value\":\"$310\"}]}]}"
+
+priv fn told(text: str, has_board: bool, is_kept: bool) -> str {
+    match understand(text, Near { has_board, is_open: has_board, is_kept }) {
+        .Some(.Keep(name)) => "keep $name"
+        .Some(.Show(name)) => "show $name"
+        .Some(.Update(name)) => "update $name"
+        .Some(.Forget(name)) => "forget $name"
+        .Some(.List) => "list"
+        .Some(.ForgetAll) => "forget all"
+        .Some(.Resize(is_bigger)) => if is_bigger { "bigger" } else { "smaller" }
+        .None => "none"
+    }
+}
+
+test "what is said about widgets" {
+    for (text, meant) in [
+        ("Keep this", "keep "), ("Keep that, please.", "keep "), ("Save this widget", "keep "), ("Can you keep this chart?", "keep "), ("Save it for later", "keep "), ("Remember this widget", "keep "), ("Save this as my budget widget", "keep Budget"), ("Keep this as budget", "keep Budget")
+        ("Hey Buddy, save that as the Lisbon trip widget", "none"), ("Save that as the Lisbon trip widget", "keep Lisbon trip"), ("Keep this and call it gym week", "keep Gym week"), ("Pin this chart as sleep", "keep Sleep"), ("Save this as a widget", "keep "), ("Save this widget as spending", "keep Spending")
+        ("Show my budget widget", "show Budget"), ("Show me the budget widget again", "show Budget"), ("Can you open my gym week widget?", "show Gym week"), ("my budget widget", "show Budget"), ("Where is my budget widget?", "show Budget"), ("Show my widget", "show "), ("Bring up that widget", "show ")
+        ("What widgets do I have?", "list"), ("Show me my widgets", "list"), ("List all my widgets", "list"), ("Which widgets have I saved?", "list"), ("Do I have any widgets?", "list"), ("What are my saved widgets", "list")
+        ("Forget the budget widget", "forget Budget"), ("Delete my gym week widget", "forget Gym week"), ("Remove this widget", "forget "), ("Forget all my widgets", "forget all"), ("Delete my widgets", "forget all")
+        ("Update my budget widget", "update Budget"), ("Refresh the budget widget, please", "update Budget"), ("Bigger", "bigger"), ("Make it a bit bigger", "bigger"), ("Make the chart smaller", "smaller")
+        // Something else
+        ("Show me a budget widget", "none"), ("Make me a widget for my budget", "none"), ("How do I add a widget to my desktop?", "none"), ("Save this as a PDF", "none"), ("Keep it short", "none"), ("Keep this in mind", "none"), ("Remember that I fly from Lisbon", "none"), ("Remember this", "none"), ("Forget that I fly from Lisbon", "none")
+        ("Forget what I said about widgets", "none"), ("What is a widget?", "none"), ("Make it a pie", "none"), ("Update it", "none"), ("Make the window bigger", "none"), ("Save my budget", "none"), ("Show my budget", "none"), ("Forget the budget widget?", "none"), ("Save the date for my party", "none"), ("", "none")
+    ] { std.test.assert_eq("$text is ${told(text, true, false)}", told(text, true, false), meant) }
+    // Without one on the card a moment ago.
+    for (text, meant) in [("Keep this", "none"), ("Save that", "none"), ("Bigger", "none"), ("Keep this chart", "none"), ("Save this as my budget widget", "keep Budget"), ("Show my budget widget", "show Budget"), ("What widgets do I have?", "list")] { std.test.assert_eq("$text is ${told(text, false, false)}", told(text, false, false), meant) }
+    for text in ["Update it", "Refresh", "Update the numbers", "Refresh this please"] { std.test.assert_eq(text, told(text, true, true), "update ") }
+}
+
+test "every one of these is still a fact" {
+    for text in ["Remember that I keep my budget low", "Forget what I said about widgets", "Keep in mind my brother is Ren"] {
+        assert understand(text, Near { has_board: true, is_open: true, is_kept: true }) is .None && onset.engine.helper.ask.facts.understand(text) is .Some(_)
+    }
+}
+
+priv fn made(mut c: onset.engine.helper.ask.InTheApp) { c.answer(c.hear("What did my made-up flat cost?"), MONEY, []) }
+
+priv fn board(mut c: onset.engine.helper.ask.InTheApp) -> onset.engine.helper.ask.board.Board {
+    // The card has to be on the screen.
+    let _ = c.alert().title.len()
+    let .Some(.Board(it)) = c.desk.threads_view(c.now).show else { assert false }
+    it.clone()
+}
+
+test "a widget is kept, shown on another day, and forgotten" {
+    let c = onset.engine.helper.ask.InTheApp.new()
+    c.desk.know_widgets([])
+    made(mut c)
+    c.wait(MINUTE)
+    // Also after its card is gone, and without a service.
+    c.service = .None
+    assert c.hear("Save this as my budget widget") is .Nothing
+    std.test.assert_eq("kept", c.alert().title, "Kept as “Budget”")
+    let .Some(all) = c.desk.new_widgets() else { assert false }
+    assert all.len() == 1 && all[0].name == "Budget" && all[0].question == "What did my made-up flat cost?" && c.desk.new_widgets() is .None
+    // From the file, two days later.
+    let saved = std.json.decode<Vec<Widget>>(std.json.encode(all))?
+    let later = onset.engine.helper.ask.InTheApp.new()
+    later.desk.know_widgets(saved)
+    later.now += 2 * DAY
+    later.service = .None
+    assert later.hear("Show my budget widget") is .Nothing
+    let alert = later.alert()
+    std.test.assert_eq("line", alert.line, "Made on December 23. ${onset.core.copy.WIDGET_UPDATE}")
+    assert alert.title == "Budget" && board(mut later).blocks == all[0].board.blocks && board(mut later).title == "This month"
+    assert later.hear("What widgets do I have?") is .Nothing
+    assert later.alert().title == onset.core.copy.WIDGETS && later.alert().rows == [onset.engine.helper.Row { when: "Dec 23", title: "Budget" }]
+    assert later.hear("Show my gym widget") is .Nothing && later.alert().title == onset.core.copy.widget_unknown("Gym") && later.alert().line == "You have Budget."
+    assert later.hear("Forget the budget widget") is .Nothing && later.alert().title == onset.core.copy.FACT_FORGOTTEN
+    assert later.desk.new_widgets() == .Some([])
+    assert later.hear("What widgets do I have?") is .Nothing && later.alert().title == onset.core.copy.WIDGETS_NONE
+}
+
+test "update it asks the question once more, and the answer takes its place" {
+    let c = onset.engine.helper.ask.InTheApp.new()
+    c.desk.know_widgets([])
+    made(mut c)
+    assert c.hear("Keep this") is .Nothing
+    assert c.alert().title == "Kept as “This month”"
+    c.now += DAY
+    assert c.hear("Show this month widget") is .Nothing && c.alert().title == "This month"
+    let order = c.hear("Update it")
+    let .Ask { system, user, search: .Some(way), .. } = order else { assert false }
+    assert user.contains("What did my made-up flat cost?") && !user.contains("$900") && system.contains("a row of (rings and a pie)") && way.itself.contains("a row of (rings and a pie)")
+    c.answer(order, MONEY.replace("$310", "$410"), [])
+    let .Some(all) = c.desk.new_widgets() else { assert false }
+    assert all.len() == 1 && all[0].name == "This month" && all[0].at == c.now && all[0].board.label.contains("$410")
+    // An answer without one leaves it as it was, and so does the next question.
+    c.answer(c.hear("Update my this month widget"), "I do not know.", [])
+    c.answer(c.hear("What did my other made-up flat cost?"), MONEY, [])
+    assert c.desk.new_widgets() is .None
+}
+
+test "words that change a widget get what it shows, and become a part of its question" {
+    let c = onset.engine.helper.ask.InTheApp.new()
+    c.desk.know_widgets([])
+    made(mut c)
+    let .Ask { user, .. } = c.hear("As a calendar") else { assert false }
+    assert user.contains("a row of (rings and a pie)") && user.contains("Rent, $900")
+    made(mut c)
+    let order = c.hear("Make it a pie")
+    c.answer(order, MONEY, [])
+    assert c.hear("Keep this as flat") is .Nothing
+    let .Some(all) = c.desk.new_widgets() else { assert false }
+    std.test.assert_eq("question", all[0].question, "What did my made-up flat cost? Make it a pie")
+    // One that was kept goes along with words that lean on it, and with none that do not.
+    c.now += DAY
+    let _ = c.hear("Show my flat widget") is .Nothing
+    let .Ask { user, search, .. } = c.hear("Make it a table") else { assert false }
+    assert user.contains("Rent, $900") && user.contains("Made on December 23") && !user.contains("\"today\"") && search is .None
+    let _ = c.hear("Show my flat widget") is .Nothing
+    let .Ask { user, search, .. } = c.hear("How high is the tallest made-up tower?") else { assert false }
+    assert !user.contains("Rent, $900") && search is .Some(_)
+}
+
+test "bigger is about the widget on the card, and about the window without one" {
+    let c = onset.engine.helper.ask.InTheApp.new()
+    c.desk.know_widgets([])
+    made(mut c)
+    assert c.hear("Make it bigger") is .Nothing
+    assert board(mut c).size == .Some(.Large) && c.alert().line == "You spent $1,210."
+    assert c.hear("Keep this as big") is .Nothing && c.desk.new_widgets() is .Some(all) && all[0].board.size == .Some(.Large) && all[0].question == "What did my made-up flat cost?"
+    c.wait(MINUTE)
+    assert c.hear("Make it bigger") is .Arrange { .. }
+}
+
+test "twenty is all, and the same name takes the place" {
+    let c = onset.engine.helper.ask.InTheApp.new()
+    let one = Widget { name: "x", at: 0, board: onset.engine.helper.ask.board.Board { title: "", blocks: [], label: "" } }
+    c.desk.know_widgets([Widget { name: "Number $i", ..one.clone() } for i in 0..MOST])
+    made(mut c)
+    assert c.hear("Keep this") is .Nothing && c.alert().title == onset.core.copy.widgets_full(MOST) && c.desk.new_widgets() is .None
+    assert c.hear("Keep this as number 3") is .Nothing && c.desk.new_widgets() is .Some(all) && all.len() == MOST && all[MOST - 1].name == "Number 3"
+    // Two could be meant.
+    assert c.hear("Forget the number widget") is .Nothing && c.desk.new_widgets() is .None
+    // Nobody knows what made this one.
+    assert c.hear("Update my number 4 widget") is .Nothing && c.alert().title == onset.core.copy.WIDGET_NO_QUESTION
+}
+
+test "the card of what Buddy costs can be kept and renewed too" {
+    let c = onset.engine.helper.ask.InTheApp.new()
+    c.desk.know_widgets([])
+    let spent = onset.engine.usage_store.Entry { at: c.now - MINUTE, reason: .Buddy, service: "Made-up", model: "made-up/one", used: .Some(onset.core.usage.Usage { input: 100, output: 20 }), cost: .Told(2_000_000_000) }
+    c.desk.know_spending([spent.clone()])
+    assert c.hear("How much have we spent on AI?") is .Nothing
+    assert c.hear("Save this as costs") is .Nothing
+    c.now += DAY
+    std.test.assert_eq("behind", c.desk.words_behind("Update my costs widget", c.now), "How much have we spent on AI?")
+    c.desk.know_spending([spent.clone(), onset.engine.usage_store.Entry { at: c.now - MINUTE, ..spent.clone() }])
+    let _ = c.desk.new_widgets() is .None
+    assert c.hear("Update my costs widget") is .Nothing
+    let .Some(all) = c.desk.new_widgets() else { assert false }
+    assert all.len() == 1 && all[0].name == "Costs" && all[0].at == c.now
+}
+
+test "a widget is not taken for a file, and a file not for a widget" {
+    let c = onset.engine.helper.ask.InTheApp.new()
+    c.desk.know_widgets([])
+    made(mut c)
+    c.wait(MINUTE)
+    assert c.hear("Save this as my budget widget") is .Nothing
+    for text in ["Pull up my budget widget", "Open my budget widget", "Bring up the budget widget"] {
+        c.wait(MINUTE)
+        let order = c.hear(text)
+        std.test.assert_eq(text, order is .Nothing, true)
+        std.test.assert_eq(text, c.alert().title.clone(), "Budget")
+    }
+    c.wait(MINUTE)
+    assert c.hear("Pull up the budget spreadsheet") is .FindFiles(_)
+    c.wait(MINUTE)
+    assert c.hear("Hide everything else") is .FindRunning
+}

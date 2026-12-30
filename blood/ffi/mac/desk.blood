@@ -54,6 +54,8 @@ fn talks() -> str needs { std.sys.Env } fails { onset.core.error.InflectError } 
 
 fn facts() -> str needs { std.sys.Env } fails { onset.core.error.InflectError } { onset.core.paths.DataPaths.resolve({ name => std.sys.Env.var(name) })?.facts_path() }
 
+fn widgets() -> str needs { std.sys.Env } fails { onset.core.error.InflectError } { onset.core.paths.DataPaths.resolve({ name => std.sys.Env.var(name) })?.widgets_path() }
+
 fn usage() -> str needs { std.sys.Env } fails { onset.core.error.InflectError } { onset.core.paths.DataPaths.resolve({ name => std.sys.Env.var(name) })?.usage_path() }
 
 /// The answer of Buddy matters more than its place in the file, so a disk that is full takes nothing from it.
@@ -85,13 +87,15 @@ fn carry_out(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.
             // Before anything else: an answer to another app is for that one alone.
             if d.said_to_guest(it.words, it.now) { return to.say(onset.engine.helper.ask.Order.Nothing) }
             if d.needs_facts() { d.know(if (try onset.engine.storage.read_json<Vec<str>>(facts()?)) is .Ok(.Some(all)) { all.clone() } else { [] }) }
-            if d.needs_spending(it.words) { d.know_spending(match try onset.engine.usage_store.read(usage()?) { .Ok(all) => all.clone(), .Err(_) => [] }) }
+            if d.needs_widgets() { d.know_widgets(if (try onset.engine.storage.read_json<Vec<onset.engine.helper.ask.shelf.Widget>>(widgets()?)) is .Ok(.Some(all)) { all.clone() } else { [] }) }
+            if d.needs_spending(d.words_behind(it.words, it.now)) { d.know_spending(match try onset.engine.usage_store.read(usage()?) { .Ok(all) => all.clone(), .Err(_) => [] }) }
             keep(d.keep_words(it.words, it.choice, it.now))
             let order = d.talked(it.words, it.choice, it.service, it.zone, it.now)
             d.sent_out(order)
             d.keep_order(order, it.service)
             // What the disk did not take is tried again with the next words.
             if d.new_facts() is .Some(all) && (try onset.engine.storage.write_text(facts()?, std.json.encode(all))) is .Err(_) { d.facts_not_written() }
+            if d.new_widgets() is .Some(all) && (try onset.engine.storage.write_text(widgets()?, std.json.encode(all))) is .Err(_) { d.widgets_not_written() }
             to.say(order)
         }
         "chat_waits" => to.say(d.chat_waits(onset.ffi.mac.calls.read<str>(input)?))

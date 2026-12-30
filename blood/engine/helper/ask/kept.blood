@@ -101,10 +101,11 @@ priv fn Ask.remember(mut a: Ask, talk: Kept, alert: onset.engine.helper.Alert, w
     // Not even the question about what was dictated goes to a service.
     if a.earlier.subject is .Some(.Dictations(_)) { return }
     let show: Option<onset.engine.helper.ask.show.Show> = if a.card is .Some(card) { card.show.clone() } else { .None }
-    let is_of_the_day = a.earlier.is_about_the_day || show is .Some(.Agenda(_)) | .Some(.Brief(_)) || (alert.mark is .List && alert.title != onset.core.copy.FACTS)
+    if show is .Some(.Board(it)) { a.shelf.saw(it, talk.words, talk.at) }
+    let is_of_the_day = a.earlier.is_about_the_day || show is .Some(.Agenda(_)) | .Some(.Brief(_)) || (alert.mark is .List && alert.title != onset.core.copy.FACTS && !a.shelf.is_shown)
     // What Onset did itself went to nobody, but for the weather, pictures and places, which have nothing of the user's own.
     let is_known = talk.service is .Some(_) || show is .Some(.Weather(_)) | .Some(.Pictures(_)) | .Some(.Map(_))
-    let answer = if talk.did is "open_file" | "apps" | "find_app" | "open_app" || a.earlier.subject is .Some(.Shot { .. }) | .Some(.Mac(_)) { onset.engine.helper.ask.past.ONLY_HERE.clone() } else if alert.mark is .Answer { if show is .Some(.Board(it)) { "${alert.line} (${onset.engine.helper.ask.board.words(it)})" } else { alert.line.clone() } } else { onset.engine.helper.ask.past.said(alert) }
+    let answer = if talk.did is "open_file" | "apps" | "find_app" | "open_app" || a.earlier.subject is .Some(.Shot { .. }) | .Some(.Mac(_)) { onset.engine.helper.ask.past.ONLY_HERE.clone() } else if alert.mark is .Answer { if show is .Some(.Board(it)) { "${alert.line} (${onset.engine.helper.ask.board.words(it)})" } else { alert.line.clone() } } else if a.shelf.is_shown && show is .Some(.Board(it)) { "${onset.engine.helper.ask.past.said(alert)} (${onset.engine.helper.ask.board.words(it)})" } else { onset.engine.helper.ask.past.said(alert) }
     a.past.add(onset.engine.helper.ask.past.Talk {
         exchange: onset.engine.helper.ask.question.Exchange { question: onset.engine.helper.ask.question.asked_words(talk.words), answer }
         at: talk.at

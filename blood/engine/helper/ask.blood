@@ -283,6 +283,7 @@ struct Ask {
     /// The talk under way, while the user has talks kept. See `kept`.
     keeping: Option<Keeping> = .None
     facts: onset.engine.helper.ask.facts.Facts = onset.engine.helper.ask.facts.Facts {}
+    shelf: onset.engine.helper.ask.shelf.Shelf = onset.engine.helper.ask.shelf.Shelf {}
     /// What the services cost, only while words about it are heard.
     spending: Vec<onset.engine.usage_store.Entry> = []
     past: onset.engine.helper.ask.past.Past = onset.engine.helper.ask.past.Past {}
@@ -336,6 +337,18 @@ fn Ask.show_picture(mut a: Ask, alert: onset.engine.helper.Alert, show: Option<o
     a.show(alert, now)
     if show is .None { return }
     if a.card.take() is .Some(card) { a.card = .Some(Card { show: show.clone(), ..card }) }
+}
+
+/// "Bigger": the same card with its widget in the other size.
+priv fn Ask.resize(mut a: Ask, before: Option<Card>, earlier: Earlier, words: str, now: u64) -> bool {
+    let .Some(card) = before else { return false }
+    let .Some(.Board(board)) = card.show else { return false }
+    let .Some(other) = onset.engine.helper.ask.shelf.resized(words, board) else { return false }
+    a.show_picture(card.alert, .Some(.Board(other)), now)
+    if a.card.take() is .Some(shown) { a.card = .Some(Card { sources: card.sources.clone(), ..shown }) }
+    a.earlier = earlier.clone()
+    a.shelf.is_shown = true
+    true
 }
 
 fn Ask.show_brief(mut a: Ask, alert: onset.engine.helper.Alert, show: Option<onset.engine.helper.ask.show.Show>, it: onset.engine.helper.ask.brief.Briefing, now: u64) {
@@ -803,6 +816,8 @@ fn onset.engine.helper.Desk.hear(mut d: onset.engine.helper.Desk, words: str, ch
     // It rang, and these words are the answer.
     let has_rung = d.timers.leave()
     if onset.engine.helper.ask.wish.understand(words) is .NeverMind { d.ask.threads.give_up() }
+    let before = d.ask.card.clone()
+    let has_board = before is .Some(card) && card.show is .Some(.Board(_))
     d.ask.close()
     if d.ask.forced is .Some(.Song) { return d.with_track(std.mem.replace(mut d.ask.track, "")) }
     d.ask.finding = .None
@@ -813,6 +828,10 @@ fn onset.engine.helper.Desk.hear(mut d: onset.engine.helper.Desk, words: str, ch
     if d.ask.forced is .Some(.Act { is_careful, has_others, names_grok, wants_kept }) && !may_be_done(words, is_careful, has_others, names_grok, wants_kept, zone, now) { return d.ask_service(words, service, earlier, zone, now) }
     if has_rung && is_heard(words) { return .Nothing }
     if unfinished is .Some(before) && now < before.until && d.finish(before.wish, words, zone, now) is .Some(order) { return order }
+    if is_said {
+        if has_board && d.ask.resize(before, earlier, words, now) { return .Nothing }
+        if d.on_shelf(words, has_board, service, zone, now) is .Some(order) { return order }
+    }
     // "Ask Grok Bot to check": what, only the service knows from what was said before.
     let is_whole = d.ask.forced is .Some(_) || service is .None || d.ask.past.along(service ?? "", true, true, now).exchanges.is_empty()
     if onset.engine.helper.ask.hand_over.for_grok_bot(words) is .Some(question) && (is_whole || question.is_empty() || onset.engine.helper.ask.question.stands_alone(question)) {

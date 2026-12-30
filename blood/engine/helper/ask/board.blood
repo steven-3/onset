@@ -1,4 +1,5 @@
-/// A small picture that a model fills in by itself: a table, bars, steps and so on, below the answer it belongs to.
+/// A small picture that a model fills in by itself: a table, bars, steps, or a widget that it puts together, below the
+/// answer it belongs to.
 ///
 /// The model writes its answer and then one last line, `SHOW: {json}`. `take` parts the two and `read` makes a board of the
 /// JSON. A model makes mistakes and may repeat what a page told it, so all of this is data: small mistakes are mended, every
@@ -6,13 +7,12 @@
 namespace onset.engine.helper.ask.board
 
 /// For the instructions of a service that may answer with a board.
-const ABOUT: str = "You can put one small visual below your answer. Do it when it helps to see it: a comparison, prices, several options, a plan or steps, amounts beside each other or over time, or when the user asks for a table, a chart, a list or another form of what you showed before. Do not do it for a single fact, an opinion or small talk. Write the answer first, in plain sentences as always, and do not mention the visual in it. Then write one last line: SHOW: and the JSON on the same line, as in 'SHOW: {\"title\":\"Lisbon to Oslo\",\"blocks\":[{\"type\":\"compare\",\"items\":[{\"label\":\"Direct\",\"value\":\"$240\",\"points\":[\"4 h\",\"Leaves at 9:10\"]},{\"label\":\"One stop\",\"value\":\"$165\",\"points\":[\"7 h 30 min\"]}],\"pick\":\"Direct\"}]}'. `title` has two to five words. `blocks` has one block, or two that show different things. `type` is numbers (1 to 3 large figures: label, value, note), rows (up to 8: label, value, note), table (`columns` with 2 to 4 names and `rows` with a list of cells each, up to 8), bars (2 to 8 amounts in one unit: label, value), line (3 to 31 amounts in one unit, in the order of time: label, value), steps (up to 8: label, when, note, and state as done, now or next), compare (2 or 3 things: label, value, and up to 4 points of a few words) or checklist (up to 10: label, done). All but the table have them in `items`. A block may have `pick`, the label of the one you recommend, and `note`, one short line such as the date of the prices. Keep every text to a few words, and write amounts as people read them, with their unit. The numbers must be those of your answer or of what you were given for it. Never invent one to fill the visual: leave out what you do not know."
+const ABOUT: str = "You can put one small widget below your answer. Do it when it helps to see it: a comparison, prices, several options, a plan or steps, amounts beside each other or over time, days, habits, goals, or when the user asks for a widget, a chart, a calendar or another form of what you showed before. Plain words are better for a single fact, an opinion or small talk. Write the answer first, in plain sentences as always, and do not mention the widget in it. Then write one last line: SHOW: and the JSON on the same line, as in 'SHOW: {\"title\":\"Lisbon to Oslo\",\"blocks\":[{\"type\":\"compare\",\"items\":[{\"label\":\"Direct\",\"value\":\"$240\",\"points\":[\"4 h\",\"Leaves at 9:10\"]},{\"label\":\"One stop\",\"value\":\"$165\",\"points\":[\"7 h 30 min\"]}],\"pick\":\"Direct\"}]}'. `title` has two to five words. `blocks` has one block, or a few that show different things. `type` is numbers (1 to 3 large figures: label, value, note), rows (up to 8: label, value, note), table (`columns` with 2 to 4 names and `rows` with a list of cells each, up to 8), bars (2 to 8 amounts in one unit: label, value), line (3 to 31 amounts over time in one unit: label, value), steps (up to 8: label, when, note, and state as done, now or next), compare (2 or 3 things: label, value, and up to 4 points of a few words) or checklist (up to 10: label, done). These have them in `items`, but for the table. More: columns, stacked and lines (`labels`, and `series` of name and values), pie (label, value), ring and progress (label, value, of: the goal), month (`month` as 2027-03, `days` of day, to, label), week (by hours, `items` of day, start, end, label), heat (`from` as a date and one of `values` for each day, or `columns` and `rows` of label and values), text (text, role: title, big, body or quiet, tone: accent), tags, divider. A text or a number may have `icon` (plane, heart, food, money), and a number `change` (+4%). For a widget of your own, a block can also be {\"row\":[blocks]}, {\"column\":[blocks]} or {\"grid\":[blocks]}, also within each other, as in {\"row\":[{\"type\":\"ring\",\"label\":\"Saved\",\"value\":\"$300\",\"of\":\"$400\"},{\"type\":\"pie\",\"items\":[…]}]}. When the user wants a widget changed, write all of it again in the new form. A block may have `pick`, the label of the one you recommend, and `note`, one short line such as the date of the prices. Keep every text to a few words, and write amounts as people read them, with their unit. The numbers must be those of your answer or of what you were given for it. Never invent one to fill the widget: leave out what you do not know."
 
 const MARK: str = "SHOW:"
 
 const MOST_BYTES: u64 = 16_000
-const MOST_DEPTH: u64 = 12
-const MOST_BLOCKS: u64 = 2
+const MOST_DEPTH: u64 = 24
 /// Of the rows of any kind.
 const MOST_ROWS: u64 = 8
 const MOST_CHECKS: u64 = 10
@@ -35,11 +35,20 @@ const WORDS_CHARS: u64 = 2_000
 pub struct Board {
     /// Empty when there is none.
     pub title: str
-    /// One, or two below each other.
+    /// Below each other.
     pub blocks: Vec<Block>
     /// All of it in words, for VoiceOver.
     pub label: str
+    /// "Bigger": a wider card with higher charts.
+    @std.Json(omit_empty)
+    pub size: Option<Size> = .None
+    /// How many parts there was no room for.
+    @std.Json(omit_empty)
+    pub left: Option<u64> = .None
 }
+
+@derive(std.Json, Copy, Eq)
+pub enum Size { Large }
 
 @derive(std.Json, Eq)
 pub struct Block {
@@ -61,6 +70,19 @@ pub enum Shape {
     /// Two or three things beside each other.
     Compare(Vec<Side>)
     Checks(Vec<Check>)
+    // What a model puts together, see `widget`.
+    Group(onset.engine.helper.ask.widget.Group)
+    Chart(onset.engine.helper.ask.widget.Chart)
+    /// Parts of a whole.
+    Pie(Vec<onset.engine.helper.ask.widget.Slice>)
+    Rings(Vec<onset.engine.helper.ask.widget.Ring>)
+    Month(onset.engine.helper.ask.widget.Month)
+    Week(onset.engine.helper.ask.widget.Week)
+    Heat(onset.engine.helper.ask.widget.Heat)
+    Text(onset.engine.helper.ask.widget.Text)
+    Tags(Vec<str>)
+    /// A hairline.
+    Rule
 }
 
 @derive(std.Json, Eq)
@@ -69,6 +91,12 @@ pub struct Item {
     pub value: str
     pub note: str
     pub is_picked: bool
+    /// The way that `note` says it went.
+    @std.Json(omit_empty)
+    pub trend: Option<onset.engine.helper.ask.widget.Trend> = .None
+    /// The name of an SF Symbol.
+    @std.Json(omit_empty)
+    pub icon: str = ""
 }
 
 @derive(std.Json, Eq)
@@ -192,14 +220,20 @@ fn read(json: str) -> Option<Board> {
 }
 
 /// The board in words, for a question after it: "make it a table", "which is the cheapest?".
-fn words(b: Board) -> str {
-    let shapes: Vec<str> = []
-    for block in b.blocks { shapes.push(block.shape.name()) }
-    "Shown with it as ${std.text.join(shapes, " and ")}: ${b.label}"
+fn words(b: Board) -> str { "Shown with it as ${form(b)}: ${b.label}" }
+
+/// How it is laid out: "a row of (rings and a pie) and a line".
+fn form(b: Board) -> str { names(b.blocks) }
+
+priv fn names(blocks: [Block]) -> str {
+    let all: Vec<str> = []
+    for block in blocks { if block.shape.name() is .Some(name) { all.push(name) } }
+    // A board of text alone.
+    if all.is_empty() { "text" } else { std.text.join(all, " and ") }
 }
 
-priv fn Shape.name(s: Shape) -> str {
-    match s {
+priv fn Shape.name(s: Shape) -> Option<str> {
+    .Some(match s {
         .Numbers(_) => "large numbers"
         .Rows(_) => "rows"
         .Table(_) => "a table"
@@ -208,7 +242,20 @@ priv fn Shape.name(s: Shape) -> str {
         .Steps(_) => "steps"
         .Compare(_) => "a comparison"
         .Checks(_) => "a checklist"
-    }
+        .Group(it) => "${match it.flow { .Row => "a row", .Column => "a column", .Grid => "a grid" }} of (${names(it.parts)})"
+        .Chart(it) => match it.kind {
+            .Columns => "columns"
+            .Stacked => "stacked columns"
+            .Lines => "several lines"
+        }
+        .Pie(_) => "a pie"
+        .Rings(_) => "rings"
+        .Month(_) => "a month"
+        .Week(_) => "a week by hours"
+        .Heat(_) => "a heat grid"
+        .Tags(_) => "tags"
+        .Text(_) | .Rule => return .None
+    })
 }
 
 // The JSON
@@ -280,59 +327,166 @@ priv fn made(json: str) -> Option<Board> {
     let root = doc.root()
     let blocks: Vec<Block> = []
     let title = ""
+    let size: Option<Size> = .None
+    let room = Room { parts: onset.engine.helper.ask.widget.MOST_PARTS }
     if root.is_object() {
         title = text_of(root, "title|heading|name", TITLE_CHARS)
-        if root.get("blocks") is .Some(list) { add_blocks(mut blocks, list) }
+        if text_of(root, "size", VALUE_CHARS) is "large" | "big" | "bigger" { size = .Some(.Large) }
+        if onset.engine.helper.ask.widget.flow_of(kind_word(root)) is .None && root.get("blocks") is .Some(list) { add_blocks(mut blocks, list, .Column, 0, mut room) }
         // A single block without the frame around it.
-        if blocks.is_empty() && block(root) is .Some(one) { blocks.push(one.clone()) }
+        if blocks.is_empty() {
+            room.has_title = !title.is_empty()
+            if block(root, 0, mut room) is .Some(one) { blocks.push(one.clone()) }
+        }
     } else {
-        add_blocks(mut blocks, root)
+        add_blocks(mut blocks, root, .Column, 0, mut room)
     }
-    if blocks.is_empty() { return .None }
-    let label = said(title, blocks)
-    .Some(Board { title, blocks, label })
+    // A title, a line or a tag alone shows nothing that the answer does not say.
+    if blocks.all({ it => it.shape is .Text(_) | .Tags(_) | .Rule }) { return .None }
+    let left: Option<u64> = if room.more > 0 { .Some(room.more) } else { .None }
+    let label = said(title, blocks, room.more)
+    .Some(Board { title, blocks, label, size, left })
 }
 
-priv fn add_blocks(mut blocks: Vec<Block>, list: std.json.DocNode) {
+/// How many parts there is still room for, and how many found none. `has_title`: the board has that of the group already.
+@derive(Copy)
+priv struct Room { parts: u64, more: u64 = 0, has_title: bool = false }
+
+priv fn add_blocks(mut blocks: Vec<Block>, list: std.json.DocNode, flow: onset.engine.helper.ask.widget.Flow, depth: u64, mut room: Room) {
     if list.is_object() {
-        if block(list) is .Some(one) { blocks.push(one.clone()) }
+        if block(list, depth, mut room) is .Some(one) { blocks.push(one.clone()) }
         return
     }
     for i in 0..list.len() {
-        if blocks.len() == MOST_BLOCKS { return }
-        if list.at(i) is .Some(node) && block(node) is .Some(one) { blocks.push(one.clone()) }
+        let .Some(node) = list.at(i) else { return }
+        // Deeper than groups go, its parts stand among those around it.
+        if depth == onset.engine.helper.ask.widget.MOST_DEPTH && held(node) is .Some(within) {
+            add_blocks(mut blocks, within, flow, depth, mut room)
+            continue
+        }
+        let found: Option<Block> = if node.is_str() && depth > 0 {
+            let text = cell(node, onset.engine.helper.ask.widget.TEXT_CHARS)
+            if text.is_empty() { .None } else { .Some(Block { shape: .Text(onset.engine.helper.ask.widget.Text { text, role: .Body, is_accent: false }), note: "" }) }
+        } else { block(node, depth, mut room) }
+        let .Some(one) = found else { continue }
+        blocks.push(one.clone())
+        if blocks.len() > 1 && onset.engine.helper.ask.widget.lines_of(blocks, flow) > onset.engine.helper.ask.widget.MOST_LINES {
+            blocks.truncate(blocks.len() - 1)
+            room.more += 1
+        }
     }
+}
+
+/// What the model called it, in small letters and without signs between the words. A "chart" may say elsewhere which one.
+priv fn kind_word(node: std.json.DocNode) -> str {
+    let word = text_of(node, "type|kind|shape", VALUE_CHARS)
+    if onset.core.chars.ascii_lowercase(word) is "chart" | "graph" | "widget" {
+        let other = text_of(node, "chart|chart_type|chartType|kind|variant", VALUE_CHARS)
+        if !shape_name(other).is_empty() { word = other }
+    }
+    onset.core.chars.ascii_lowercase(word).replace("_", "").replace("-", "").replace(" ", "")
+}
+
+/// The parts of a group. None for any other block.
+priv fn held(node: std.json.DocNode) -> Option<std.json.DocNode> from { node } {
+    if !node.is_object() { return .None }
+    if node.get("row") is .Some(list) && holds_blocks(list) { return .Some(list) }
+    if node.get("column") is .Some(list) && holds_blocks(list) { return .Some(list) }
+    if node.get("grid") is .Some(list) && holds_blocks(list) { return .Some(list) }
+    let word = kind_word(node)
+    if !word.is_empty() && onset.engine.helper.ask.widget.flow_of(word) is .None { return .None }
+    let list = first_of(node, "items|blocks|children|parts|content|cells|rows|columns")?
+    if holds_blocks(list) { .Some(list) } else { .None }
+}
+
+/// How the parts of a group stand.
+priv fn flow_in(node: std.json.DocNode) -> onset.engine.helper.ask.widget.Flow {
+    for key in ["row", "column", "grid"] { if node.get(key) is .Some(list) && holds_blocks(list) { return onset.engine.helper.ask.widget.flow_of(key) ?? .Column } }
+    onset.engine.helper.ask.widget.flow_of(kind_word(node)) ?? .Column
+}
+
+priv fn holds_blocks(list: std.json.DocNode) -> bool {
+    if !list.is_array() { return false }
+    for i in 0..list.len() {
+        let .Some(node) = list.at(i) else { break }
+        if !node.is_object() { continue }
+        if !shape_name(kind_word(node)).is_empty() { return true }
+        for key in ["row", "column", "grid", "blocks", "children"] { if node.get(key) is .Some(within) && within.is_array() { return true } }
+    }
+    false
 }
 
 /// Calls it by one name, whatever the model called it.
 priv fn shape_name(word: str) -> str {
-    match onset.core.chars.ascii_lowercase(word) {
-        "numbers" | "number" | "figures" | "stats" | "stat" | "metrics" | "kpi" | "big_numbers" => "numbers"
+    match word {
+        "numbers" | "number" | "figures" | "stats" | "stat" | "metrics" | "metric" | "kpi" | "kpis" | "bignumbers" | "bignumber" => "numbers"
         "table" | "grid" => "table"
-        "bars" | "bar" | "chart" | "bar_chart" | "barchart" => "bars"
-        "line" | "line_chart" | "linechart" | "trend" | "graph" | "sparkline" => "line"
+        "bars" | "bar" | "chart" | "barchart" | "horizontalbars" => "bars"
+        "line" | "linechart" | "trend" | "graph" | "sparkline" => "line"
         "steps" | "step" | "timeline" | "plan" | "schedule" => "steps"
         "compare" | "comparison" | "options" | "versus" | "vs" => "compare"
         "checklist" | "checks" | "check" | "todo" | "todos" => "checklist"
         "rows" | "row" | "list" => "rows"
-        _ => ""
+        _ => onset.engine.helper.ask.widget.kind_of(word)
     }
 }
 
-/// One block. One that does not fit its kind becomes rows, or nothing.
-priv fn block(node: std.json.DocNode) -> Option<Block> {
+/// One block. One that does not fit its kind becomes a simpler one, then rows, or nothing.
+priv fn block(node: std.json.DocNode, depth: u64, mut room: Room) -> Option<Block> {
     if !node.is_object() { return .None }
-    let kind = shape_name(text_of(node, "type|kind|shape", VALUE_CHARS))
+    if held(node) is .Some(list) { return group(node, flow_in(node), list, depth, mut room) }
+    if room.parts == 0 {
+        room.more += 1
+        return .None
+    }
+    let it = leaf(node)?
+    room.parts -= 1
+    .Some(it)
+}
+
+priv fn group(node: std.json.DocNode, given: onset.engine.helper.ask.widget.Flow, list: std.json.DocNode, depth: u64, mut room: Room) -> Option<Block> {
+    let title = if std.mem.replace(mut room.has_title, false) { "" } else { text_of(node, "title|heading|label", TITLE_CHARS) }
+    let parts: Vec<Block> = []
+    add_blocks(mut parts, list, given, depth + 1, mut room)
+    if parts.is_empty() { return .None }
+    // Five things beside each other leave no room for words.
+    let flow = if given == .Row && parts.len() > 4 { onset.engine.helper.ask.widget.Flow.Grid } else { given }
     let note = text_of(node, "note|caption|footnote", NOTE_CHARS)
+    let whole = if parts.len() == 1 && note.is_empty() { parts[0].clone() } else { Block { shape: .Group(onset.engine.helper.ask.widget.Group { flow, parts }), note } }
+    if title.is_empty() { return .Some(whole) }
+    let named = Block { shape: .Text(onset.engine.helper.ask.widget.Text { text: title, role: .Title, is_accent: false }), note: "" }
+    .Some(Block { shape: .Group(onset.engine.helper.ask.widget.Group { flow: .Column, parts: [named, whole] }), note: "" })
+}
+
+priv fn leaf(node: std.json.DocNode) -> Option<Block> {
+    let word = kind_word(node)
+    let kind = shape_name(word)
+    // Several rows of numbers, or bars that stand.
+    if kind is "bars" | "columns" && (is_true(node, "stacked") || text_of(node, "stack|mode|layout", VALUE_CHARS) is "stacked") { kind = "stacked" }
+    if kind == "bars" && onset.engine.helper.ask.widget.has_series(node) { kind = "columns" }
+    if kind == "line" && onset.engine.helper.ask.widget.has_series(node) { kind = "lines" }
+    let left: u64 = 0
+    let note = text_of(node, "note|caption|footnote", NOTE_CHARS)
+    if kind == "divider" { return .Some(Block { shape: .Rule, note: "" }) }
+    if kind is "text" | "tags" {
+        let words = if kind == "tags" { onset.engine.helper.ask.widget.tags(node) } else { onset.engine.helper.ask.widget.text(node, word) }
+        return .Some(Block { shape: words?, note: if kind == "tags" { note } else { "" } })
+    }
     let pick = onset.core.chars.lowercase(text_of(node, "pick|picked|recommended|best", LABEL_CHARS))
     let given: Vec<Given> = []
-    let left: u64 = 0
     if kind != "table" {
-        if first_of(node, "items|rows|points|steps|bars|data|values|options|sides") is .Some(items) && items.is_array() {
+        if first_of(node, "items|rows|points|steps|bars|data|values|options|sides|slices|segments|parts|days|events|marks|entries") is .Some(items) && items.is_array() {
             for i in 0..items.len() {
                 if i == MOST_BYTES { break }
                 if items.at(i) is .Some(item) && read_item(item, pick) is .Some(it) { given.push(it.clone()) }
             }
+            // The names stand in a list of their own.
+            if first_of(node, "labels|categories") is .Some(names) && names.is_array() && given.all({ it => it.label.is_empty() }) { for i in 0..std.num.min(names.len(), given.len()) { if names.at(i) is .Some(name) { given[i].label = cell(name, LABEL_CHARS) } } }
+        } else if kind is "numbers" | "ring" | "progress" && read_item(node, "") is .Some(it) {
+            // One number that is a block itself.
+            it.note = if first_of(node, "change|delta|trend") is .Some(_) { it.note.clone() } else { note.clone() }
+            note = ""
+            given.push(it)
         }
     }
     // The first one that is recommended is the only one.
@@ -351,8 +505,14 @@ priv fn block(node: std.json.DocNode) -> Option<Block> {
         "steps" => steps(given, mut left)
         "compare" => compare(given)
         "checklist" => checks(given, mut left)
+        "columns" | "stacked" | "lines" => onset.engine.helper.ask.widget.chart(node, kind, mut left)
+        "pie" => either(onset.engine.helper.ask.widget.pie(given), bars(given, mut left))
+        "ring" | "progress" => either(onset.engine.helper.ask.widget.rings(node, given, kind == "progress", mut left), numbers(given))
+        "month" => either(onset.engine.helper.ask.widget.month(node, mut left), steps(given, mut left))
+        "week" => either(onset.engine.helper.ask.widget.week(node, mut left), steps(given, mut left))
+        "heat" => onset.engine.helper.ask.widget.heat(node)
         // Without a type, or with one that nobody knows.
-        _ => if table(node, pick, mut left) is .Some(it) { .Some(it.clone()) } else { .None }
+        _ => table(node, pick, mut left)
     }
     if shape is .None && kind != "table" { shape = rows(given, mut left) }
     let found = shape?
@@ -360,8 +520,10 @@ priv fn block(node: std.json.DocNode) -> Option<Block> {
     .Some(Block { shape: found, note })
 }
 
+priv fn either(first: Option<Shape>, second: Option<Shape>) -> Option<Shape> { if first is .Some(it) { .Some(it.clone()) } else { second.clone() } }
+
 /// Whatever stood in an item, tidied.
-priv struct Given {
+struct Given {
     label: str
     value: str
     /// The value was a number without a unit.
@@ -372,6 +534,8 @@ priv struct Given {
     points: Vec<str>
     is_picked: bool
     is_done: bool
+    trend: Option<onset.engine.helper.ask.widget.Trend> = .None
+    icon: str = ""
 }
 
 /// None without a label and a value.
@@ -401,8 +565,10 @@ priv fn read_item(item: std.json.DocNode, pick: str) -> Option<Given> {
     .Some(Given {
         is_picked: is_true(item, "pick|picked|recommended|best") || (!pick.is_empty() && onset.core.chars.lowercase(label) == pick)
         is_done: is_true(item, "done|checked|complete|completed") || state is "done" | "checked" | "complete" | "completed"
-        note: text_of(item, "note|detail|description|change|caption", NOTE_CHARS)
-        when: text_of(item, "when|time|date|at", VALUE_CHARS)
+        note: text_of(item, "note|detail|description|change|delta|caption", NOTE_CHARS)
+        trend: onset.engine.helper.ask.widget.trend_of(text_of(item, "change|delta|trend", NOTE_CHARS))
+        icon: onset.engine.helper.ask.widget.symbol(text_of(item, "icon|symbol", VALUE_CHARS))
+        when: text_of(item, "when|time|date|at|day|start", VALUE_CHARS)
         label
         value
         is_bare
@@ -412,7 +578,7 @@ priv fn read_item(item: std.json.DocNode, pick: str) -> Option<Given> {
 }
 
 /// The first of these keys that is there and holds something.
-priv fn first_of(node: std.json.DocNode, keys: str) -> Option<std.json.DocNode> from { node } {
+fn first_of(node: std.json.DocNode, keys: str) -> Option<std.json.DocNode> from { node } {
     let from: u64 = 0
     for i in 0..=keys.len() {
         if i == keys.len() || keys.byte(i) == '|' {
@@ -423,15 +589,15 @@ priv fn first_of(node: std.json.DocNode, keys: str) -> Option<std.json.DocNode> 
     .None
 }
 
-priv fn text_of(node: std.json.DocNode, keys: str, most: u64) -> str { if first_of(node, keys) is .Some(found) { cell(found, most) } else { "" } }
+fn text_of(node: std.json.DocNode, keys: str, most: u64) -> str { if first_of(node, keys) is .Some(found) { cell(found, most) } else { "" } }
 
-priv fn is_true(node: std.json.DocNode, keys: str) -> bool {
+fn is_true(node: std.json.DocNode, keys: str) -> bool {
     let .Some(found) = first_of(node, keys) else { return false }
     (found.as_bool() ?? false) || (found.as_str() ?? "") is "true" | "yes"
 }
 
 /// A text or a number as one line. "" for anything else.
-priv fn cell(node: std.json.DocNode, most: u64) -> str {
+fn cell(node: std.json.DocNode, most: u64) -> str {
     if node.as_str() is .Some(text) { return plain(text, most) }
     if node.is_number() { return plain((try std.text.from_utf8_slice(node.raw_bytes())).ok() ?? "", most) }
     if node.as_bool() is .Some(yes) { return if yes { onset.core.copy.BOARD_YES } else { onset.core.copy.BOARD_NO } }
@@ -439,7 +605,7 @@ priv fn cell(node: std.json.DocNode, most: u64) -> str {
 }
 
 /// One line without Markdown and addresses.
-priv fn plain(text: str, most: u64) -> str {
+fn plain(text: str, most: u64) -> str {
     let bare = onset.engine.helper.ask.sources.without_links(text, false).replace("**", "").replace("__", "").replace("`", "").replace("<br>", " ")
     let line = onset.engine.helper.tidy(bare, std.u64.MAX)
     for mark in ["- ", "* ", "• ", "# ", "## ", "### "] { if line.starts_with(mark) { line = line[mark.len()..].clone() } }
@@ -463,7 +629,7 @@ priv fn is_address(word: str) -> bool {
 }
 
 /// "$" stands before a number, "%" right behind it, and a word after a space.
-priv fn with_unit(value: str, unit: str) -> str {
+fn with_unit(value: str, unit: str) -> str {
     if unit.is_empty() || value.is_empty() { return value.clone() }
     match unit {
         "$" | "€" | "£" | "¥" => "$unit$value"
@@ -475,12 +641,12 @@ priv fn with_unit(value: str, unit: str) -> str {
 // The kinds
 
 /// How many of them are shown. `left` says how many are not.
-priv fn cut(count: u64, most: u64, mut left: u64) -> u64 {
+fn cut(count: u64, most: u64, mut left: u64) -> u64 {
     if count > most { left = count - most }
     std.num.min(count, most)
 }
 
-priv fn item(it: Given) -> Item { Item { label: it.label.clone(), value: it.value.clone(), note: if !it.note.is_empty() { it.note.clone() } else if !it.when.is_empty() { it.when.clone() } else { std.text.join(it.points, ", ") }, is_picked: it.is_picked } }
+priv fn item(it: Given) -> Item { Item { label: it.label.clone(), value: it.value.clone(), note: if !it.note.is_empty() { it.note.clone() } else if !it.when.is_empty() { it.when.clone() } else { std.text.join(it.points, ", ") }, is_picked: it.is_picked, trend: it.trend, icon: it.icon.clone() } }
 
 priv fn rows(given: Vec<Given>, mut left: u64) -> Option<Shape> {
     if given.is_empty() { return .None }
@@ -682,36 +848,41 @@ priv fn word_at(text: str, at: u64) -> str {
 
 // In words
 
-fn said(title: str, blocks: [Block]) -> str {
+fn said(title: str, blocks: [Block], left: u64 = 0) -> str {
     let all: Vec<str> = []
     if !title.is_empty() { all.push(title.clone()) }
-    for block in blocks {
-        match block.shape {
-            .Numbers(items) | .Rows(items) => for it in items { all.push(listed([it.label.clone(), it.value.clone(), it.note.clone(), picked(it.is_picked)])) }
-            .Table(table) => for row in table.rows {
-                let cells: Vec<str> = [row.cells[0].clone()]
-                for i in 1..row.cells.len() { if !row.cells[i].is_empty() { cells.push(if table.heads[i].name.is_empty() { row.cells[i].clone() } else { "${table.heads[i].name} ${row.cells[i]}" }) } }
-                cells.push(picked(row.is_picked))
-                all.push(listed(cells))
-            }
-            .Bars(bars) => for it in bars { all.push(listed([it.label.clone(), it.value.clone(), picked(it.is_picked)])) }
-            .Line(points) => for it in points { all.push(listed([it.label.clone(), it.value.clone()])) }
-            .Steps(steps) => for it in steps {
-                let state = match it.state {
-                    .Done => onset.core.copy.BOARD_DONE
-                    .Now => onset.core.copy.BOARD_NOW
-                    .Next => ""
-                }
-                all.push(listed([it.when.clone(), it.label.clone(), it.note.clone(), state]))
-            }
-            .Compare(sides) => for it in sides { all.push(listed([it.label.clone(), it.value.clone(), std.text.join(it.points, ", "), picked(it.is_picked)])) }
-            .Checks(checks) => for it in checks { all.push(listed([it.label.clone(), if it.is_done { onset.core.copy.BOARD_DONE } else { "" }])) }
-        }
-        if !block.note.is_empty() { all.push(block.note.clone()) }
-    }
+    for block in blocks { say(mut all, block) }
+    if left > 0 { all.push(onset.core.copy.widget_left(left)) }
     onset.engine.helper.tidy(std.text.join(all, ". "), WORDS_CHARS)
+}
+
+priv fn say(mut all: Vec<str>, block: Block) {
+    match block.shape {
+        .Numbers(items) | .Rows(items) => for it in items { all.push(listed([it.label.clone(), it.value.clone(), it.note.clone(), picked(it.is_picked)])) }
+        .Table(table) => for row in table.rows {
+            let cells: Vec<str> = [row.cells[0].clone()]
+            for i in 1..row.cells.len() { if !row.cells[i].is_empty() { cells.push(if table.heads[i].name.is_empty() { row.cells[i].clone() } else { "${table.heads[i].name} ${row.cells[i]}" }) } }
+            cells.push(picked(row.is_picked))
+            all.push(listed(cells))
+        }
+        .Bars(bars) => for it in bars { all.push(listed([it.label.clone(), it.value.clone(), picked(it.is_picked)])) }
+        .Line(points) => for it in points { all.push(listed([it.label.clone(), it.value.clone()])) }
+        .Steps(steps) => for it in steps {
+            let state = match it.state {
+                .Done => onset.core.copy.BOARD_DONE
+                .Now => onset.core.copy.BOARD_NOW
+                .Next => ""
+            }
+            all.push(listed([it.when.clone(), it.label.clone(), it.note.clone(), state]))
+        }
+        .Compare(sides) => for it in sides { all.push(listed([it.label.clone(), it.value.clone(), std.text.join(it.points, ", "), picked(it.is_picked)])) }
+        .Checks(checks) => for it in checks { all.push(listed([it.label.clone(), if it.is_done { onset.core.copy.BOARD_DONE } else { "" }])) }
+        .Group(group) => for part in group.parts { say(mut all, part) }
+        _ => for line in onset.engine.helper.ask.widget.said(block.shape) { all.push(line.clone()) }
+    }
+    if !block.note.is_empty() { all.push(block.note.clone()) }
 }
 
 priv fn picked(is_picked: bool) -> str { if is_picked { onset.core.copy.BOARD_PICK } else { "" } }
 
-priv fn listed(parts: Vec<str>) -> str { std.text.join([part.clone() for part in parts if !part.is_empty()], ", ") }
+fn listed(parts: Vec<str>) -> str { std.text.join([part.clone() for part in parts if !part.is_empty()], ", ") }

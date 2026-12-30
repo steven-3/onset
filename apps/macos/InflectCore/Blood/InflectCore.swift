@@ -671,6 +671,7 @@ public func formatHotkeySymbols(binding: FfiHotkeyBinding) -> String { (try? wor
 
 public func helperConnected(name: String) -> String { (try? words("helper_connected", name)) ?? "" }
 
+public func widgetLeft(count: UInt64) -> String { (try? words("widget_left", count)) ?? "" }
 public func helperMore(count: UInt64) -> String { (try? words("helper_more", count)) ?? "" }
 
 public func helperWaitingCount(count: UInt64) -> String { (try? words("helper_waiting_count", count)) ?? "" }

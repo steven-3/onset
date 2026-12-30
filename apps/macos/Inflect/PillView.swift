@@ -155,7 +155,12 @@ final class PillView: NSView, NSTextFieldDelegate {
                                        button: CoreCopy.helperOpen, step: .nothing, canWait: false, canStop: false)
                 }
                 let metrics = DesignTokens.Bar.self
-                let least = if case .agenda(let agenda)? = threads?.show, WeekParts.isWide(agenda) { metrics.alertWide } else { AlertLayout.width }
+                let isWide = switch threads?.show {
+                case .agenda(let agenda)?: WeekParts.isWide(agenda)
+                case .board(let board)?: board.size == .large
+                default: false
+                }
+                let least = isWide ? metrics.alertWide : AlertLayout.width
                 width = min(limit, max(least, (notch?.width ?? 0) + 2 * metrics.buddyWing))
                 conversation = card == nil || card?.mark == .asking || card?.mark == .answer
                 let inset = metrics.buddyInset

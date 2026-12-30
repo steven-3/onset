@@ -1,0 +1,341 @@
+/// Widgets that the user keeps: "keep this", "save this as my budget widget", "show my budget widget", "what widgets do I
+/// have?", "update it", "forget the budget widget". Understood by rules and without a service, and only the user's own
+/// words count. They are in a file on this Mac (`DataPaths.widgets_path`), each with the day it was made, because its
+/// numbers do not renew. "Update it" asks the question behind it once more.
+namespace onset.engine.helper.ask.shelf
+
+const MOST: u64 = 20
+const NAME_CHARS: u64 = 40
+const QUESTION_CHARS: u64 = 400
+/// "Keep this" is about the last widget for this long.
+priv const STILL_THERE: u64 = 10 * 60 * 1000
+
+@derive(std.Json, Eq)
+pub struct Widget {
+    pub name: str
+    /// When it was made, in milliseconds since 1970.
+    pub at: u64
+    /// The words that made it.
+    pub question: str = ""
+    pub board: onset.engine.helper.ask.board.Board
+}
+
+@derive(Eq)
+enum Wish {
+    /// Under this name, or "" for the one that it has.
+    Keep(str)
+    /// "" for the ones below is the one that was there last.
+    Show(str)
+    Update(str)
+    Forget(str)
+    List
+    ForgetAll
+    /// Only while the card is there: `true` is bigger.
+    Resize(bool)
+}
+
+/// The board of the last card that had one.
+struct Seen {
+    board: onset.engine.helper.ask.board.Board
+    question: str
+    at: u64
+    /// Of a kept one, else "".
+    name: str = ""
+}
+
+struct Shelf {
+    all: Vec<Widget> = []
+    is_read: bool = false
+    /// It changed and is not in the file yet.
+    is_new: bool = false
+    last: Option<Seen> = .None
+    /// The one that the answer to come takes the place of.
+    updating: str = ""
+    /// The card of these words has a kept one, or the last one in another size.
+    is_shown: bool = false
+}
+
+// What was said
+
+priv const THING: str = "widget|card|chart|graph|calendar|dashboard|board|table|view|one"
+priv const KEEP: [str; 2] = ["keep|save|store|pin this|that|it THING?", "keep|save|store|pin|remember this|that|the|my widget"]
+priv const NAMED: str = "as|and_call_it|call_it|and_name_it|name_it|named|called|under|under_the_name|with_the_name|and_call_it_the"
+priv const LATER: str = "for_later|for_next_time|for_me|on_my_shelf|as_a_widget|as_widget|as_my_widget"
+priv const LISTS: [str; 5] = [
+    "what|which kept|saved? widgets do_i_have|have_i|did_i|have_you|do_you_have|are_there|ive|i kept|saved|made|keep|save|got?"
+    "what|whats|what_are|which_are|list|show|show_me|open|see all? of? my|the|our? kept|saved? widgets again?"
+    "do i have any|some kept|saved? widgets"
+    "my|all_my kept|saved? widgets"
+    "how many widgets do_i_have|have_i kept|saved?"
+]
+priv const SHOWS: str = "show|show_me|open|open_up|bring_up|bring_back|bring_me|give_me|get|get_me|pull_up|let_me_see|display|see|i_want_to_see|wheres|where_is|look_at"
+priv const FORGETS: str = "forget|forget_about|delete|remove|erase|discard|drop|throw_away|get_rid_of"
+priv const UPDATES: str = "update|refresh|renew|reload"
+priv const IT: str = "it|this|that|this_one|that_one|the_numbers|its_numbers"
+priv const BIGGER: str = "bigger|larger|wider|taller"
+
+/// The last widget: whether it was there a moment ago, is on the card now, and is one of those here.
+@derive(Copy)
+struct Near { has_board: bool, is_open: bool = false, is_kept: bool = false }
+
+fn understand(text: str, near: Near) -> Option<Wish> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to { return .None }
+    let words = all[range.from..range.to]
+    if onset.engine.helper.ask.words.are(words, LISTS) { return .Some(.List) }
+    let is_only_asked = onset.engine.helper.ask.wish.is_only_asked(all, range.from)
+    if onset.engine.helper.ask.words.follows(words, 0, SHOWS) is .Some(from) && named(words, from) is .Some(name) { return .Some(.Show(name)) }
+    if onset.engine.helper.ask.words.follows(words, 0, "my") is .Some(_) && words.len() <= 5 && named(words, 0) is .Some(name) && !name.is_empty() { return .Some(.Show(name)) }
+    if is_only_asked { return .None }
+    if onset.engine.helper.ask.words.are(words, ["${FORGETS} all? of? my|the|our? widgets", "${FORGETS} every widget"]) { return .Some(.ForgetAll) }
+    if onset.engine.helper.ask.words.follows(words, 0, FORGETS) is .Some(from) && named(words, from) is .Some(name) { return .Some(.Forget(name)) }
+    if onset.engine.helper.ask.words.follows(words, 0, UPDATES) is .Some(from) {
+        if named(words, from) is .Some(name) { return .Some(.Update(name)) }
+        if near.is_kept && (from == words.len() || onset.engine.helper.ask.words.follows(words, from, IT) == .Some(words.len())) { return .Some(.Update("")) }
+    }
+    if near.is_open {
+        let it = "it|this|that|the_widget|the_card|the_chart|the_graph|the_calendar|the_table"
+        let much = "a_bit|a_little|a_little_bit|much|a_lot|even"
+        if onset.engine.helper.ask.words.are(words, ["$much? $BIGGER", "make|show $it $much? $BIGGER"]) { return .Some(.Resize(true)) }
+        if onset.engine.helper.ask.words.are(words, ["$much? smaller", "make|show $it $much? smaller"]) { return .Some(.Resize(false)) }
+    }
+    kept(words, near.has_board)
+}
+
+/// "Save this as my budget widget". Without a widget on the card a moment ago the word has to be there.
+priv fn kept(words: [onset.engine.helper.ask.words.Word], has_board: bool) -> Option<Wish> {
+    if !has_board && !onset.engine.helper.ask.words.has(words, "widget") { return .None }
+    for pattern in KEEP {
+        let .Some(end) = onset.engine.helper.ask.words.follows(words, 0, pattern.replace("THING", THING)) else { continue }
+        if end == words.len() || onset.engine.helper.ask.words.follows(words, end, LATER) == .Some(words.len()) { return .Some(.Keep("")) }
+        let .Some(from) = onset.engine.helper.ask.words.follows(words, end, NAMED) else { continue }
+        let name = bare(words[from..])
+        // "Save this as a PDF" wants something else.
+        if name.is_empty() || is_a_file(name) { return .None }
+        return .Some(.Keep(name))
+    }
+    .None
+}
+
+priv fn is_a_file(name: str) -> bool { onset.core.chars.ascii_lowercase(name) is "pdf" | "image" | "picture" | "photo" | "file" | "screenshot" | "note" | "reminder" | "png" | "csv" | "document" | "draft" | "spreadsheet" | "excel" }
+
+/// The name in "my budget widget", and "" in "this widget". None when no widget is meant, or a new one, as in "a widget".
+priv fn named(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<str> {
+    let to = words.len()
+    if to > from && words[to - 1].low == "again" { to -= 1 }
+    let start = onset.engine.helper.ask.words.follows(words, from, "my|the|that|this|our")?
+    if start >= to || to - start > 7 || !(words[to - 1].low is "widget" | "widgets") { return .None }
+    .Some(bare(words[start..to]))
+}
+
+/// A name without "my" before and "widget" behind it, with a capital.
+priv fn bare(words: [onset.engine.helper.ask.words.Word]) -> str {
+    let from = onset.engine.helper.ask.words.follows(words, 0, "my|the|a|an|our") ?? 0
+    let to = words.len()
+    while to > from && words[to - 1].low is "widget" | "widgets" { to -= 1 }
+    if from >= to { return "" }
+    let name = onset.engine.helper.tidy(onset.engine.helper.ask.words.written(words[from..to]), NAME_CHARS)
+    if name.is_empty() { return "" }
+    let first = std.text.decode_char(name, 0).len
+    "${onset.core.chars.uppercase(name[..first])}${name[first..]}"
+}
+
+// Which one
+
+priv fn words_in(name: str) -> Vec<str> { [it.low.clone() for it in onset.engine.helper.ask.words.words_of(name) if !(it.low is "my" | "the" | "a" | "of" | "for" | "and")] }
+
+/// The one with this name, or the only one whose name has these words in it.
+fn Shelf.find(s: Shelf, name: str) -> Option<u64> {
+    let wanted = words_in(name)
+    if wanted.is_empty() { return .None }
+    let some: Vec<u64> = []
+    for i in 0..s.all.len() {
+        let has = words_in(s.all[i].name)
+        if has == wanted { return .Some(i) }
+        if wanted.all({ word => has.contains(word) }) { some.push(i) }
+    }
+    if some.len() == 1 { .Some(some[0]) } else { .None }
+}
+
+/// The name of the kept one that was there last.
+priv fn Shelf.last_name(s: Shelf) -> str { if s.last is .Some(it) { it.name.clone() } else { "" } }
+
+priv fn Shelf.near(s: Shelf, is_open: bool, now: u64) -> Near {
+    let has_board = s.last is .Some(it) && now.saturating_sub(it.at) < STILL_THERE
+    Near { has_board, is_open, is_kept: has_board && !s.last_name().is_empty() }
+}
+
+/// A card with a board was there, after the words `said`.
+fn Shelf.saw(mut s: Shelf, board: onset.engine.helper.ask.board.Board, said: str, at: u64) {
+    if s.is_shown {
+        // Another size of the same.
+        if s.last.take() is .Some(it) { s.last = .Some(Seen { board: board.clone(), at, ..it }) }
+        return
+    }
+    let words = onset.engine.helper.ask.question.asked_words(said)
+    let name = std.mem.replace(mut s.updating, "")
+    if !name.is_empty() && s.all.find_index({ it => it.name == name }) is .Some(i) {
+        let question = s.all[i].question.clone()
+        s.all[i] = Widget { name: name.clone(), at, question: question.clone(), board: board.clone() }
+        s.is_new = true
+        s.last = .Some(Seen { board: board.clone(), question, at, name })
+        return
+    }
+    // "Make it a pie" says nothing without the question before it.
+    let question = if s.last is .Some(before) && !onset.engine.helper.ask.question.stands_alone(words) && at.saturating_sub(before.at) < STILL_THERE && !before.question.is_empty() { "${before.question} $words" } else { words }
+    s.last = .Some(Seen { board: board.clone(), question: onset.engine.helper.tidy(question, QUESTION_CHARS), at })
+}
+
+// The desk
+
+/// Before the first words, with what the file has.
+pub fn onset.engine.helper.Desk.know_widgets(mut d: onset.engine.helper.Desk, all: Vec<Widget>) {
+    d.ask.shelf.all = all.clone()
+    d.ask.shelf.is_read = true
+}
+
+pub fn onset.engine.helper.Desk.needs_widgets(d: onset.engine.helper.Desk) -> bool { !d.ask.shelf.is_read }
+
+/// All of them, when the file is to be written again.
+pub fn onset.engine.helper.Desk.new_widgets(mut d: onset.engine.helper.Desk) -> Option<Vec<Widget>> { if std.mem.replace(mut d.ask.shelf.is_new, false) { .Some(d.ask.shelf.all.clone()) } else { .None } }
+
+pub fn onset.engine.helper.Desk.widgets_not_written(mut d: onset.engine.helper.Desk) { d.ask.shelf.is_new = true }
+
+/// The words that `words` stand for when they ask for new numbers, and else `words`: what is needed for the one is needed
+/// for the other.
+pub fn onset.engine.helper.Desk.words_behind(d: onset.engine.helper.Desk, words: str, now: u64) -> str {
+    if understand(words, d.ask.shelf.near(false, now)) is .Some(.Update(name)) && d.ask.shelf.find(if name.is_empty() { d.ask.shelf.last_name() } else { name }) is .Some(i) { return d.ask.shelf.all[i].question.clone() }
+    words.clone()
+}
+
+/// None when the words are about no widget. `is_open`: the card before had one.
+fn onset.engine.helper.Desk.on_shelf(mut d: onset.engine.helper.Desk, words: str, is_open: bool, service: Option<str>, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<onset.engine.helper.ask.Order> {
+    d.ask.shelf.is_shown = false
+    d.ask.shelf.updating = ""
+    let last = d.ask.shelf.last_name()
+    let wish = understand(words, d.ask.shelf.near(is_open, now))?
+    let alert = match wish {
+        .Keep(name) => d.keep_widget(name)
+        .Resize(_) => return .None
+        .Show(name) => {
+            // "Show my widget" is the only one there is.
+            let at: Option<u64> = if name.is_empty() && d.ask.shelf.all.len() == 1 { .Some(0) } else { d.ask.shelf.find(if name.is_empty() { last } else { name }) }
+            let .Some(i) = at else {
+                d.ask.show(if name.is_empty() { d.widget_list(zone, now) } else { unknown(name, d.ask.shelf.all) }, now)
+                return .Some(.Nothing)
+            }
+            d.show_widget(d.ask.shelf.all[i], words, service ?? "", zone, now)
+            return .Some(.Nothing)
+        }
+        .Update(name) => {
+            let .Some(i) = d.ask.shelf.find(if name.is_empty() { last } else { name }) else {
+                d.ask.show(unknown(name, d.ask.shelf.all), now)
+                return .Some(.Nothing)
+            }
+            let it = d.ask.shelf.all[i].clone()
+            if it.question.is_empty() { onset.engine.helper.ask.card(.Hint, onset.core.copy.WIDGET_NO_QUESTION, onset.core.copy.WIDGET_NO_QUESTION_ABOUT) } else {
+                d.ask.shelf.updating = it.name.clone()
+                if d.spending_card(it.question, .None, zone, now) { return .Some(.Nothing) }
+                return .Some(as_before(d.ask_service(it.question, service, onset.engine.helper.ask.Earlier {}, zone, now), it.board))
+            }
+        }
+        .Forget(name) => {
+            let .Some(i) = d.ask.shelf.find(if name.is_empty() { last } else { name }) else {
+                d.ask.show(unknown(name, d.ask.shelf.all), now)
+                return .Some(.Nothing)
+            }
+            let gone = d.ask.shelf.all[i].name.clone()
+            d.ask.shelf.all = [it.clone() for it in d.ask.shelf.all if it.name != gone]
+            d.ask.shelf.is_new = true
+            onset.engine.helper.ask.card(.Finished, onset.core.copy.FACT_FORGOTTEN, gone)
+        }
+        .ForgetAll => {
+            if d.ask.shelf.all.is_empty() { d.widget_list(zone, now) } else {
+                d.ask.shelf.all = []
+                d.ask.shelf.is_new = true
+                onset.engine.helper.ask.card(.Finished, onset.core.copy.FACT_FORGOTTEN, "")
+            }
+        }
+        .List => d.widget_list(zone, now)
+    }
+    d.ask.show(alert, now)
+    .Some(.Nothing)
+}
+
+/// The other size of the board on the card. None when the words are not about that.
+fn resized(words: str, board: onset.engine.helper.ask.board.Board) -> Option<onset.engine.helper.ask.board.Board> {
+    let .Some(.Resize(is_bigger)) = understand(words, Near { has_board: true, is_open: true }) else { return .None }
+    .Some(onset.engine.helper.ask.board.Board { size: if is_bigger { .Some(.Large) } else { .None }, ..board.clone() })
+}
+
+priv fn onset.engine.helper.Desk.keep_widget(mut d: onset.engine.helper.Desk, wanted: str) -> onset.engine.helper.Alert {
+    let .Some(it) = d.ask.shelf.last else { return onset.engine.helper.ask.card(.Hint, onset.core.copy.WIDGET_NOTHING, onset.core.copy.WIDGET_NOTHING_ABOUT) }
+    let name = wanted.clone()
+    for other in [it.name.clone(), it.board.title.clone(), onset.engine.helper.tidy(it.question, NAME_CHARS), onset.core.copy.WIDGET_UNTITLED.clone()] { if name.is_empty() { name = onset.engine.helper.tidy(other, NAME_CHARS) } }
+    let same = words_in(name)
+    let others = [one.clone() for one in d.ask.shelf.all if words_in(one.name) != same]
+    if others.len() >= MOST { return onset.engine.helper.ask.card(.Hint, onset.core.copy.widgets_full(MOST), onset.core.copy.WIDGETS_FULL_ABOUT) }
+    others.push(Widget { name: name.clone(), at: it.at, question: it.question.clone(), board: it.board.clone() })
+    d.ask.shelf.all = others
+    d.ask.shelf.is_new = true
+    d.ask.shelf.last = .Some(Seen { name: name.clone(), ..it.clone() })
+    onset.engine.helper.ask.card(.Finished, onset.core.copy.widget_kept(name), onset.core.copy.widget_kept_about(onset.core.chars.lowercase(name)))
+}
+
+priv fn onset.engine.helper.Desk.show_widget(mut d: onset.engine.helper.Desk, it: Widget, words: str, service: str, zone: onset.engine.helper.agenda.Zone, now: u64) {
+    // Its name is the title of the card.
+    let board = if words_in(it.board.title) == words_in(it.name) { onset.engine.helper.ask.board.Board { title: "", ..it.board.clone() } } else { it.board.clone() }
+    let is_old = zone.day(it.at) < zone.day(now)
+    let made = onset.core.copy.widget_made(if is_old { day_name(zone.day(it.at), zone.day(now)) } else { "" })
+    d.ask.show_picture(onset.engine.helper.ask.card(.List, it.name, if is_old && !it.question.is_empty() { "$made ${onset.core.copy.WIDGET_UPDATE}" } else { made }), .Some(.Board(board)), now)
+    // "Make it a pie" goes on with it, while the numbers are the user's own and may be from anywhere.
+    d.ask.earlier = onset.engine.helper.ask.Earlier { exchanges: [onset.engine.helper.ask.question.Exchange { question: onset.engine.helper.ask.question.asked_words(words), answer: about(it, made) }], service: service.clone(), is_private: true, is_of_others: true }
+    d.ask.shelf.is_shown = true
+    d.ask.shelf.last = .Some(Seen { board: it.board.clone(), question: it.question.clone(), at: now, name: it.name.clone() })
+}
+
+/// For a question after it.
+priv fn about(it: Widget, made: str) -> str { "${it.name}. $made (${onset.engine.helper.ask.board.words(it.board)})" }
+
+priv fn onset.engine.helper.Desk.widget_list(d: onset.engine.helper.Desk, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.Alert {
+    let all = d.ask.shelf.all
+    if all.is_empty() { return onset.engine.helper.ask.card(.Hint, onset.core.copy.WIDGETS_NONE, onset.core.copy.WIDGETS_NONE_ABOUT) }
+    listed(all, zone, now)
+}
+
+/// The newest first, each with its day.
+priv fn listed(all: [Widget], zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.Alert {
+    let rows: Vec<onset.engine.helper.Row> = []
+    for i in 0..all.len() {
+        let it: Widget = all[all.len() - 1 - i].clone()
+        let day = zone.day(it.at)
+        rows.push(onset.engine.helper.Row { when: if day == zone.day(now) { onset.core.copy.ASK_TODAY } else { short_day(day) }, title: it.name.clone() })
+    }
+    onset.engine.helper.Alert { rows: onset.engine.helper.ask.at_most(rows, onset.engine.helper.ask.ROWS_AHEAD), ..onset.engine.helper.ask.card(.List, onset.core.copy.WIDGETS, "") }
+}
+
+priv fn unknown(name: str, all: [Widget]) -> onset.engine.helper.Alert {
+    if all.is_empty() { return onset.engine.helper.ask.card(.Hint, onset.core.copy.WIDGETS_NONE, onset.core.copy.WIDGETS_NONE_ABOUT) }
+    let names = [it.name.clone() for it in all[all.len().saturating_sub(4)..]]
+    onset.engine.helper.ask.card(.Hint, if name.is_empty() { onset.core.copy.WIDGET_WHICH } else { onset.core.copy.widget_unknown(name) }, onset.core.copy.widgets_there(std.text.join(names, ", "), all.len() - names.len()))
+}
+
+/// The same form again, with the numbers of now. Nothing of the old ones goes along.
+priv fn as_before(order: onset.engine.helper.ask.Order, board: onset.engine.helper.ask.board.Board) -> onset.engine.helper.ask.Order {
+    let .Ask { id, system, user, search, window } = order else { return order.clone() }
+    let more = "\n\nThe user keeps the widget of this question and wants it again with what is true now. Show it in the same form: ${onset.engine.helper.ask.board.form(board)}."
+    let with_it: Option<onset.engine.helper.ask.question.Search> = if search is .Some(it) { .Some(onset.engine.helper.ask.question.Search { itself: "${it.itself}$more", asks: "${it.asks}$more", reads: "${it.reads}$more", ..it.clone() }) } else { .None }
+    .Ask { id, system: "$system$more", user: user.clone(), search: with_it, window }
+}
+
+priv fn day_name(day: i64, today: i64) -> str {
+    let it = onset.engine.helper.ask.when.civil(day)
+    let name = "${onset.engine.helper.ask.when.MONTHS[(it.month - 1).to_u64()]} ${it.day}"
+    if it.year == onset.engine.helper.ask.when.civil(today).year { name } else { "$name, ${it.year}" }
+}
+
+priv fn short_day(day: i64) -> str {
+    let it = onset.engine.helper.ask.when.civil(day)
+    "${onset.engine.helper.ask.when.MONTHS[(it.month - 1).to_u64()][..3]} ${it.day}"
+}

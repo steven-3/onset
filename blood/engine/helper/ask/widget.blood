@@ -1,0 +1,968 @@
+/// The parts of a board that a model puts together into a widget of its own: groups that hold others, charts with several
+/// series, rings, a month, a week by hours, a heat grid, text, tags and lines between them.
+///
+/// `board` reads the JSON and hands over what is one of these. All of it is data, as there: a part that does not fit its
+/// kind becomes the nearest simpler one, and nothing here knows a color or a size. The shell gives each its place.
+namespace onset.engine.helper.ask.widget
+
+/// Groups within groups. What stands deeper joins the group around it.
+const MOST_DEPTH: u64 = 3
+/// Of one whole board, without the groups.
+const MOST_PARTS: u64 = 12
+/// What stands below each other, counted in rows of a table.
+const MOST_LINES: u64 = 26
+const MOST_SERIES: u64 = 4
+/// Standing bars. More of them are a line.
+const MOST_COLUMNS: u64 = 12
+/// Of a whole, the rest among them.
+const MOST_SLICES: u64 = 5
+const MOST_RINGS: u64 = 4
+const MOST_TAGS: u64 = 8
+const MOST_MARKS: u64 = 8
+const MOST_SLOTS: u64 = 40
+/// A year of weeks.
+const MOST_WEEKS: u64 = 53
+const MOST_HABITS: u64 = 8
+const TEXT_CHARS: u64 = 160
+const TAG_CHARS: u64 = 24
+const NAME_CHARS: u64 = 24
+const HOUR: u64 = 60
+
+@derive(std.Json, Eq)
+pub struct Group { pub flow: Flow, pub parts: Vec<onset.engine.helper.ask.board.Block> }
+
+/// Beside each other, below each other, or two beside each other and then the next two.
+@derive(std.Json, Copy, Eq)
+pub enum Flow { Row, Column, Grid }
+
+@derive(std.Json, Eq)
+pub struct Chart {
+    pub kind: ChartKind
+    /// Below the chart, as many as each series has values.
+    pub labels: Vec<str>
+    /// At least one. With several, each has a name.
+    pub series: Vec<Series>
+    /// Of stacked bars, what each comes to. Empty when nobody can say it.
+    @std.Json(omit_empty)
+    pub totals: Vec<str> = []
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum ChartKind {
+    /// Standing bars, those of several series beside each other.
+    Columns
+    Stacked
+    Lines
+}
+
+@derive(std.Json, Eq)
+pub struct Series {
+    pub name: str
+    /// "" where nothing is known.
+    pub values: Vec<str>
+    /// From 0 to 1. Of bars from zero on, of lines from the lowest to the highest of all series.
+    pub heights: Vec<f64>
+}
+
+@derive(std.Json, Eq)
+pub struct Slice {
+    pub label: str
+    pub value: str
+    /// "42%", and "" when the value says it already.
+    pub percent: str
+    pub share: f64
+}
+
+/// How far something is on the way to its goal.
+@derive(std.Json, Eq)
+pub struct Ring {
+    pub label: str
+    pub value: str
+    /// "of 10,000"
+    pub goal: str
+    pub share: f64
+}
+
+@derive(std.Json, Eq)
+pub struct Month {
+    /// "December 2026"
+    pub name: str
+    /// The days of the week before the first, which begins on Monday.
+    pub before: u64
+    pub days: u64
+    pub marks: Vec<Mark>
+    /// "M" to "S", over the days.
+    pub weekdays: Vec<str>
+}
+
+/// One day of a month, or several in a row.
+@derive(std.Json, Eq)
+pub struct Mark { pub from: u64, pub to: u64, pub label: str }
+
+@derive(std.Json, Eq)
+pub struct Week {
+    /// "Mon" or "Tue 29", at most seven.
+    pub days: Vec<str>
+    /// The hours that are shown.
+    pub from: u64
+    pub to: u64
+    pub slots: Vec<Slot>
+}
+
+@derive(std.Json, Eq)
+pub struct Slot {
+    pub day: u64
+    /// In minutes of the day.
+    pub start: u64
+    pub end: u64
+    pub label: str
+    pub time: str
+    /// Of those at the same time, which one it is and how many there are.
+    pub lane: u64 = 0
+    pub lanes: u64 = 1
+}
+
+@derive(std.Json, Eq)
+pub struct Heat {
+    /// Above the grid. "" for those that say nothing new.
+    pub columns: Vec<str>
+    pub rows: Vec<HeatRow>
+    /// The highest amount, and "" when a cell only says yes or no.
+    pub highest: str
+    /// Each column is a week, and each row a day of it.
+    pub is_by_day: bool
+}
+
+@derive(std.Json, Eq)
+pub struct HeatRow {
+    pub label: str
+    /// From 0 to 1, and below 0 where there is no cell. As many as there are columns.
+    pub cells: Vec<f64>
+}
+
+@derive(std.Json, Eq)
+pub struct Text {
+    pub text: str
+    pub role: Role
+    pub is_accent: bool
+    /// The name of an SF Symbol from `symbol`, or "".
+    @std.Json(omit_empty)
+    pub icon: str = ""
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum Role { Title, Big, Body, Quiet }
+
+/// The way that a number went.
+@derive(std.Json, Copy, Eq)
+pub enum Trend { Up, Down }
+
+/// What a model calls a kind of these. "" for none of them.
+fn kind_of(word: str) -> str {
+    match word {
+        "columns" | "columnchart" | "verticalbars" | "verticalbar" | "standingbars" | "grouped" | "groupedbars" | "groupedbar" | "histogram" => "columns"
+        "stacked" | "stackedbars" | "stackedbar" | "stackedcolumns" | "stackchart" => "stacked"
+        "lines" | "multiline" | "area" | "areachart" | "areas" | "stackedarea" => "lines"
+        "pie" | "donut" | "doughnut" | "piechart" | "donutchart" | "share" | "shares" | "breakdown" | "proportion" => "pie"
+        "ring" | "rings" | "gauge" | "gauges" | "circle" | "activityrings" | "progressring" | "radial" => "ring"
+        "progress" | "progressbar" | "progressbars" | "meter" | "goals" | "goal" => "progress"
+        "month" | "calendar" | "monthcalendar" | "monthly" => "month"
+        "week" | "weekcalendar" | "timetable" | "weekly" | "agenda" | "dayschedule" => "week"
+        "heat" | "heatmap" | "heatgrid" | "habit" | "habits" | "habitgrid" | "contributions" | "streak" => "heat"
+        "text" | "title" | "heading" | "header" | "big" | "caption" | "quiet" | "body" | "paragraph" | "headline" | "label" | "icon" | "symbol" => "text"
+        "tags" | "tag" | "chips" | "badges" | "badge" | "chip" | "pills" => "tags"
+        "divider" | "linebreak" | "separator" | "hr" | "rule" => "divider"
+        _ => ""
+    }
+}
+
+/// What a model calls a group, when `holds` says that parts stand in it.
+fn flow_of(word: str) -> Option<Flow> {
+    match word {
+        "row" | "rows" | "hstack" | "horizontal" | "sidebyside" => .Some(.Row)
+        "column" | "columns" | "col" | "vstack" | "stack" | "group" | "section" | "card" | "box" | "container" | "vertical" | "panel" | "list" | "widget" => .Some(.Column)
+        "grid" | "dashboard" | "tiles" => .Some(.Grid)
+        _ => .None
+    }
+}
+
+/// The short list of symbols that a text or a number may have.
+fn symbol(word: str) -> str {
+    match onset.core.chars.ascii_lowercase(word).replace("-", "_").replace(" ", "_") {
+        "plane" | "flight" | "airplane" | "travel" => "airplane"
+        "car" | "drive" => "car.fill"
+        "train" | "tram" => "tram.fill"
+        "bike" | "bicycle" => "bicycle"
+        "walk" | "steps" | "walking" => "figure.walk"
+        "run" | "running" | "workout" | "gym" | "fitness" => "figure.run"
+        "heart" | "health" => "heart.fill"
+        "bed" | "sleep" => "bed.double.fill"
+        "food" | "meal" | "restaurant" | "dinner" | "lunch" => "fork.knife"
+        "coffee" | "cup" => "cup.and.saucer.fill"
+        "water" | "drop" => "drop.fill"
+        "cart" | "shopping" | "groceries" => "cart.fill"
+        "home" | "house" | "rent" => "house.fill"
+        "work" | "briefcase" | "job" => "briefcase.fill"
+        "book" | "study" | "reading" | "learn" => "book.fill"
+        "money" | "budget" | "card" | "bill" | "bills" | "savings" => "creditcard.fill"
+        "calendar" | "date" => "calendar"
+        "clock" | "time" => "clock.fill"
+        "sun" | "weather" | "sunny" => "sun.max.fill"
+        "rain" | "cloud" => "cloud.rain.fill"
+        "flame" | "fire" | "calories" | "streak" => "flame.fill"
+        "bolt" | "energy" | "power" => "bolt.fill"
+        "star" | "favorite" => "star.fill"
+        "check" | "done" | "checkmark" => "checkmark.circle.fill"
+        "warning" | "alert" => "exclamationmark.triangle.fill"
+        "music" | "song" => "music.note"
+        "person" | "people" | "team" => "person.2.fill"
+        "gift" | "birthday" => "gift.fill"
+        "pin" | "place" | "location" | "map" => "mappin"
+        _ => ""
+    }
+}
+
+// Charts
+
+/// One amount of a series as it was written.
+priv struct Said { text: str, amount: Option<f64> }
+
+priv struct Told { name: str, values: Vec<Said> }
+
+/// The numbers of a chart, however they were laid out.
+priv struct Numbers { labels: Vec<str>, all: Vec<Told>, more: u64 }
+
+/// Whether several rows of numbers stand in it.
+fn has_series(node: std.json.DocNode) -> bool {
+    if inner(node) is .Some(_) { return true }
+    onset.engine.helper.ask.board.first_of(node, "series|datasets") is .Some(it) && it.is_array() && it.len() > 0
+}
+
+/// `{"data": {"labels": …, "datasets": …}}`
+priv fn inner(node: std.json.DocNode) -> Option<std.json.DocNode> from { node } { if node.get("data") is .Some(it) && it.is_object() { .Some(it) } else { .None } }
+
+priv fn amount_of(node: std.json.DocNode, unit: str) -> Said {
+    let text = onset.engine.helper.ask.board.cell(node, onset.engine.helper.ask.board.VALUE_CHARS)
+    let amount = onset.engine.helper.ask.board.amount(text)
+    Said { text: if node.is_number() { onset.engine.helper.ask.board.with_unit(text, unit) } else { text }, amount }
+}
+
+priv fn is_name_of_a_place(key: str) -> bool { key is "label" | "name" | "x" | "month" | "day" | "date" | "week" | "year" | "category" | "time" | "when" | "quarter" }
+
+priv fn numbers_of(given: std.json.DocNode) -> Numbers {
+    let node = inner(given) ?? given
+    let unit = onset.engine.helper.ask.board.text_of(given, "unit", 8)
+    if unit.is_empty() { unit = onset.engine.helper.ask.board.text_of(node, "unit", 8) }
+    let found = Numbers { labels: [], all: [], more: 0 }
+    if onset.engine.helper.ask.board.first_of(node, "labels|categories|x|columns") is .Some(labels) && labels.is_array() {
+        for i in 0..std.num.min(labels.len(), onset.engine.helper.ask.board.MOST_POINTS) { if labels.at(i) is .Some(one) { found.labels.push(onset.engine.helper.ask.board.cell(one, NAME_CHARS)) } }
+    }
+    let has_labels = !found.labels.is_empty()
+    if onset.engine.helper.ask.board.first_of(node, "series|datasets|lines") is .Some(series) && series.is_array() {
+        for i in 0..series.len() {
+            let .Some(one) = series.at(i) else { break }
+            let values: Option<std.json.DocNode> = if one.is_array() { .Some(one) } else { onset.engine.helper.ask.board.first_of(one, "values|data|points|items|y|amounts") }
+            let .Some(list) = values else { continue }
+            if !list.is_array() || list.len() == 0 { continue }
+            if found.all.len() == MOST_SERIES {
+                found.more += 1
+                continue
+            }
+            let own = Told { name: onset.engine.helper.ask.board.text_of(one, "name|label|title", NAME_CHARS), values: [] }
+            for at in 0..std.num.min(list.len(), onset.engine.helper.ask.board.MOST_POINTS) {
+                let .Some(value) = list.at(at) else { break }
+                if value.is_object() {
+                    own.values.push(if onset.engine.helper.ask.board.first_of(value, "value|y|amount") is .Some(it) { amount_of(it, unit) } else { Said { text: "", amount: .None } })
+                    if !has_labels && found.all.is_empty() { found.labels.push(onset.engine.helper.ask.board.text_of(value, "label|name|x|when|date|month|day", NAME_CHARS)) }
+                } else {
+                    own.values.push(amount_of(value, unit))
+                }
+            }
+            found.all.push(own)
+        }
+        return found
+    }
+    let .Some(items) = onset.engine.helper.ask.board.first_of(node, "items|bars|points|values|data|rows") else { return found }
+    if !items.is_array() { return found }
+    for i in 0..std.num.min(items.len(), onset.engine.helper.ask.board.MOST_POINTS) {
+        let .Some(item) = items.at(i) else { break }
+        if !item.is_object() {
+            if found.all.is_empty() { found.all.push(Told { name: "", values: [] }) }
+            found.all[0].values.push(amount_of(item, unit))
+            continue
+        }
+        if !has_labels { found.labels.push(onset.engine.helper.ask.board.text_of(item, "label|name|x|month|day|date|week|year|category|when|time|quarter", NAME_CHARS)) }
+        // {"label": "Jan", "values": {"Rent": 900}}, and also {"month": "Jan", "Rent": 900, "Food": 310}
+        let of = if onset.engine.helper.ask.board.first_of(item, "values|parts") is .Some(it) && it.is_object() { it } else { item }
+        let fields = of.fields()
+        while fields.next(of) is .Some(field) {
+            let key = onset.engine.helper.ask.board.plain(field.key_str(), NAME_CHARS)
+            if is_name_of_a_place(onset.core.chars.ascii_lowercase(key)) || key is "pick" | "note" | "color" { continue }
+            let .Some(value) = of.get(field.key_str()) else { continue }
+            if !value.is_number() && !value.is_str() { continue }
+            let said = amount_of(value, unit)
+            if said.amount is .None { continue }
+            let name = if key is "value" | "amount" | "price" | "total" | "y" { "" } else { key }
+            let at = found.all.find_index({ it => it.name == name }) ?? found.all.len()
+            if at == found.all.len() {
+                if at == MOST_SERIES { continue }
+                found.all.push(Told { name, values: [] })
+            }
+            for _ in found.all[at].values.len()..i { found.all[at].values.push(Said { text: "", amount: .None }) }
+            found.all[at].values.push(said)
+        }
+    }
+    found
+}
+
+/// `kind`: "columns", "stacked" or "lines". None when there are not two numbers in it.
+fn chart(node: std.json.DocNode, kind: str, mut left: u64) -> Option<onset.engine.helper.ask.board.Shape> {
+    let it = numbers_of(node)
+    it.all = [one.clone() for one in it.all if one.values.any({ value => value.amount is .Some(_) })]
+    let count: u64 = 0
+    for one in it.all { count = std.num.max(count, one.values.len()) }
+    if !it.labels.is_empty() { count = std.num.min(count, it.labels.len()) }
+    let known: u64 = 0
+    let lowest = std.f64.INFINITY
+    let highest = -std.f64.INFINITY
+    for one in mut it.all {
+        for _ in one.values.len()..count { one.values.push(Said { text: "", amount: .None }) }
+        one.values.truncate(count)
+    }
+    for one in it.all {
+        for value in one.values {
+            if value.amount is .Some(amount) {
+                known += 1
+                lowest = std.num.min(lowest, amount)
+                highest = std.num.max(highest, amount)
+            }
+        }
+    }
+    if known < 2 || count == 0 { return .None }
+    let labels = if it.labels.is_empty() { ["" for _ in 0..count] } else { it.labels[..count].to_vec() }
+    left = it.more
+    let of = if kind == "stacked" && it.all.len() > 1 { ChartKind.Stacked } else if kind == "lines" { ChartKind.Lines } else { ChartKind.Columns }
+    // A bar begins at zero, and beyond a dozen nobody counts them.
+    if of != .Lines && (lowest < 0.0 || highest <= 0.0 || count > MOST_COLUMNS) { of = .Lines }
+    // Two points are no line.
+    if of == .Lines && count < 3 { if lowest >= 0.0 && highest > 0.0 { of = .Columns } else { return .None } }
+    // For more than two dozen bars beside each other there is no room.
+    if of == .Columns && it.all.len() * count > 24 { of = .Lines }
+    if of == .Lines && it.all.len() == 1 {
+        let points: Vec<onset.engine.helper.ask.board.Point> = []
+        for i in 0..count { if it.all[0].values[i].amount is .Some(amount) { points.push(onset.engine.helper.ask.board.Point { label: labels[i].clone(), value: it.all[0].values[i].text.clone(), height: if highest > lowest { (amount - lowest) / (highest - lowest) } else { 0.5 } }) } }
+        return if points.len() < 3 { .None } else { .Some(.Line(points)) }
+    }
+    let sums: Vec<f64> = [0.0f64 for _ in 0..count]
+    for one in it.all { for i in 0..count { if one.values[i].amount is .Some(amount) { sums[i] += amount } } }
+    if of == .Stacked {
+        highest = 0.0
+        for sum in sums { highest = std.num.max(highest, sum) }
+    }
+    let from = if of == .Lines { lowest } else { 0.0 }
+    let spread = highest - from
+    let series: Vec<Series> = []
+    for i in 0..it.all.len() {
+        let one: Told = it.all[i].clone()
+        let name = if one.name.is_empty() && it.all.len() > 1 { "${i + 1}" } else { one.name.clone() }
+        let heights = [if value.amount is .Some(amount) { if spread > 0.0 { std.num.clamp((amount - from) / spread, 0.0, 1.0) } else { 0.5 } } else { 0.0 } for value in one.values]
+        series.push(Series { name, values: [if value.amount is .Some(_) { value.text.clone() } else { "" } for value in one.values], heights })
+    }
+    let totals: Vec<str> = if of == .Stacked { totals_of(it.all, sums) } else { [] }
+    .Some(.Chart(Chart { kind: of, labels, series, totals }))
+}
+
+/// Written as the values are. Empty when they are written in different ways.
+priv fn totals_of(all: [Told], sums: [f64]) -> Vec<str> {
+    let written: Vec<str> = []
+    for one in all { for value in one.values { if value.amount is .Some(_) { written.push(value.text.clone()) } } }
+    let totals: Vec<str> = []
+    for sum in sums { if like(written, sum) is .Some(text) { totals.push(text) } else { return [] } }
+    totals
+}
+
+/// `sum` with the signs around the numbers of `texts`: "$1,210" for "$900" and "$310". None when those differ, or when they
+/// are hours and minutes or thousands in short.
+fn like(texts: [str], sum: f64) -> Option<str> {
+    let before = ""
+    let after = ""
+    let decimals: u64 = 0
+    for i in 0..texts.len() {
+        let text = texts[i]
+        let from = onset.core.strings.find(text, { c => c >= '0' && c <= '9' })?
+        let to = (onset.core.strings.rfind(text, { c => c >= '0' && c <= '9' }) ?? from) + 1
+        let number = text[from..to].clone()
+        if onset.core.strings.any(number, { c => !(c >= '0' && c <= '9') && c != '.' && c != ',' }) { return .None }
+        let rest = text[to..].clone()
+        if i == 0 {
+            before = text[..from].clone()
+            after = rest
+        } else if before != text[..from] || after != rest { return .None }
+        if onset.core.strings.rfind(number, { c => c == '.' }) is .Some(dot) && number.len() - dot <= 3 { decimals = std.num.max(decimals, number.len() - dot - 1) }
+        // "1.234,50" is written elsewhere, and adding a point to it would change it.
+        if onset.core.strings.rfind(number, { c => c == ',' }) is .Some(comma) && number.len() - comma != 4 { return .None }
+    }
+    if onset.core.chars.ascii_lowercase(onset.core.chars.trimmed(after)) is "h" | "k" | "m" | "b" | "bn" | "min" || !(sum >= 0.0 && sum < 1.0e12) { return .None }
+    .Some("$before${number(sum, decimals)}$after")
+}
+
+/// "1,234.50"
+priv fn number(value: f64, decimals: u64) -> str {
+    let parts: u64 = match decimals { 0 => 1, 1 => 10, _ => 100 }
+    let all = (value * parts.to_f64() + 0.5).to_u64()
+    let whole = "${all / parts}"
+    let text = ""
+    for i in 0..whole.len() {
+        if i > 0 && (whole.len() - i) % 3 == 0 { text.push(",") }
+        text.push(whole[i..i + 1])
+    }
+    if parts == 1 { return text }
+    let rest = "${all % parts}"
+    "$text.${if parts == 100 && rest.len() == 1 { "0" } else { "" }}$rest"
+}
+
+// Parts of a whole, and of a goal
+
+/// None without two amounts, or when one of them is less than nothing.
+fn pie(given: [onset.engine.helper.ask.board.Given]) -> Option<onset.engine.helper.ask.board.Shape> {
+    let amounts: Vec<f64> = []
+    let sum: f64 = 0.0
+    for it in given {
+        let one = onset.engine.helper.ask.board.amount(it.value) ?? -1.0
+        if one < 0.0 { return .None }
+        amounts.push(one)
+        sum += one
+    }
+    if given.len() < 2 || !(sum > 0.0 && sum < std.f64.INFINITY) { return .None }
+    let is_cut = given.len() > MOST_SLICES
+    let count = if is_cut { MOST_SLICES - 1 } else { given.len() }
+    // The largest stay, in the order they came.
+    let kept: Vec<u64> = [i for i in 0..given.len()]
+    if is_cut {
+        kept.sort_by { a, b => if amounts[a] > amounts[b] { .Less } else if amounts[a] < amounts[b] { .Greater } else { a.cmp(b) } }
+        kept.truncate(count)
+        kept.sort()
+    }
+    let slices: Vec<Slice> = []
+    let rest = sum
+    for at in kept {
+        rest -= amounts[at]
+        slices.push(slice(given[at].label, given[at].value, amounts[at] / sum))
+    }
+    if is_cut { slices.push(slice(onset.core.copy.WIDGET_REST, like([it.value.clone() for it in given], std.num.max(rest, 0.0)) ?? "", std.num.max(rest, 0.0) / sum)) }
+    .Some(.Pie(slices))
+}
+
+priv fn slice(label: str, value: str, share: f64) -> Slice {
+    let percent = if value.contains("%") { "" } else { "${(share * 100.0 + 0.5).to_u64()}%" }
+    Slice { label: label.clone(), value: value.clone(), percent, share }
+}
+
+/// Rings, or bars of the way to each goal. None when one of them has none.
+fn rings(node: std.json.DocNode, given: [onset.engine.helper.ask.board.Given], is_bars: bool, mut left: u64) -> Option<onset.engine.helper.ask.board.Shape> {
+    let all: Vec<Ring> = []
+    if onset.engine.helper.ask.board.first_of(node, "items|rings|goals|values|data") is .Some(items) && items.is_array() {
+        for i in 0..items.len() { if items.at(i) is .Some(item) && item.is_object() { all.push(ring(item)?) } }
+    } else {
+        all.push(ring(node)?)
+    }
+    if all.is_empty() || all.len() < given.len() { return .None }
+    if !is_bars && all.len() <= MOST_RINGS { return .Some(.Rings(all)) }
+    let count = onset.engine.helper.ask.board.cut(all.len(), onset.engine.helper.ask.board.MOST_ROWS, mut left)
+    .Some(.Bars([onset.engine.helper.ask.board.Bar { label: it.label.clone(), value: if it.goal.is_empty() { it.value.clone() } else { "${it.value} ${it.goal}" }, share: it.share, is_picked: false } for it in all[..count]]))
+}
+
+/// "$300" of "$400", "72%", "3 of 5" and "3/5".
+priv fn ring(item: std.json.DocNode) -> Option<Ring> {
+    let label = onset.engine.helper.ask.board.text_of(item, "label|name|title", NAME_CHARS)
+    let unit = onset.engine.helper.ask.board.text_of(item, "unit", 8)
+    let found = onset.engine.helper.ask.board.first_of(item, "value|amount|current|progress|percent|share|number")?
+    let value = onset.engine.helper.ask.board.cell(found, onset.engine.helper.ask.board.VALUE_CHARS)
+    let goal = ""
+    if onset.engine.helper.ask.board.first_of(item, "of|goal|max|target|total|out_of") is .Some(it) {
+        goal = onset.engine.helper.ask.board.cell(it, onset.engine.helper.ask.board.VALUE_CHARS)
+        if it.is_number() { goal = onset.engine.helper.ask.board.with_unit(goal, unit) }
+        if found.is_number() { value = onset.engine.helper.ask.board.with_unit(value, unit) }
+    } else {
+        for sign in [" of ", "/", " / "] {
+            if std.text.find_sub_in(value, 0, value.len(), sign) is .Some(at) {
+                goal = onset.core.chars.trimmed(value[at + sign.len()..])
+                value = onset.core.chars.trimmed(value[..at])
+                break
+            }
+        }
+    }
+    let amount = onset.engine.helper.ask.board.amount(value)?
+    if amount < 0.0 { return .None }
+    if onset.engine.helper.ask.board.amount(goal) is .Some(most) && most > 0.0 { return .Some(Ring { label, value, goal: onset.core.copy.widget_goal(goal), share: std.num.min(amount / most, 1.0) }) }
+    // 0.72 is 72%, and so is 72.
+    let part = if found.is_number() && amount < 1.0 { amount } else { amount / 100.0 }
+    if part > 1.0 || !(value.contains("%") || (found.is_number() && (unit.is_empty() || unit == "%"))) { return .None }
+    .Some(Ring { label, value: "${(part * 100.0 + 0.5).to_u64()}%", goal: "", share: part })
+}
+
+// Days
+
+@derive(Copy)
+priv struct Day { year: Option<i64>, month: Option<i64>, day: Option<i64> }
+
+/// "2027-03-14", "2027-03", "March 2027", "Mar 14, 2027", "14 March" and "14".
+priv fn day_of(text: str) -> Day {
+    let found = Day { year: .None, month: .None, day: .None }
+    let word = ""
+    let low = onset.core.chars.ascii_lowercase(text)
+    // The time behind a day is none of it.
+    let end = if low.contains("-") { onset.core.strings.find(low, { c => c == 't' || c == ' ' }) ?? low.len() } else { low.len() }
+    for i in 0..=end {
+        let c: u8 = if i < end { low.byte(i) } else { ' ' }
+        if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') {
+            word.push(low[i..i + 1])
+            continue
+        }
+        if word.is_empty() { continue }
+        let digits = onset.core.strings.trim_end_set(word, "stndrh").to_owned()
+        if onset.engine.helper.ask.words.natural(digits) is .Some(number) {
+            let value = std.num.min(number, 9_999).to_i64()
+            if word.len() == 4 { if value >= 1900 && value < 2200 { found.year = .Some(value) } }
+                else if found.year is .Some(_) && found.month is .None && low.contains("-") { if value >= 1 && value <= 12 { found.month = .Some(value) } }
+                else if value >= 1 && value <= 31 { found.day = .Some(value) }
+        } else if word.len() >= 3 {
+            for at in 0..12 { if onset.core.chars.ascii_lowercase(onset.engine.helper.ask.when.MONTHS[at]).starts_with(word) { found.month = .Some(at.to_i64() + 1) } }
+        }
+        word = ""
+    }
+    found
+}
+
+/// The days since 1970. None for one that no calendar has.
+priv fn number_of(it: Day) -> Option<i64> {
+    let (year, month, day) = (it.year?, it.month?, it.day?)
+    let at = onset.engine.helper.ask.when.days(year, month, day)
+    if onset.engine.helper.ask.when.civil(at).month == month { .Some(at) } else { .None }
+}
+
+priv const ENTRIES: str = "days|marks|items|events|entries|dates|slots|data"
+
+/// None when it does not say which month of which year, or when no day in it is marked.
+fn month(node: std.json.DocNode, mut left: u64) -> Option<onset.engine.helper.ask.board.Shape> {
+    let of = day_of(onset.engine.helper.ask.board.text_of(node, "month|date|from|title", onset.engine.helper.ask.board.VALUE_CHARS))
+    if onset.engine.helper.ask.board.first_of(node, "year") is .Some(it) && it.as_i64() is .Some(year) && year >= 1900 && year < 2200 { of.year = .Some(year) }
+    if onset.engine.helper.ask.board.first_of(node, "month") is .Some(it) && it.as_i64() is .Some(number) && number >= 1 && number <= 12 { of.month = .Some(number) }
+    let marks: Vec<Mark> = []
+    let is_known = of.year is .Some(_) && of.month is .Some(_)
+    let list = onset.engine.helper.ask.board.first_of(node, ENTRIES)
+    if list is .Some(items) && items.is_array() {
+        for i in 0..items.len() {
+            let .Some(item) = items.at(i) else { break }
+            if i == 400 { break }
+            let said = if item.is_object() { onset.engine.helper.ask.board.text_of(item, "day|date|from|start|when|at", onset.engine.helper.ask.board.VALUE_CHARS) } else { onset.engine.helper.ask.board.cell(item, onset.engine.helper.ask.board.VALUE_CHARS) }
+            let from = day_of(said)
+            // The first day with a whole date says which month it is.
+            if !is_known && of.month is .None { of.month = from.month }
+            if of.year is .None { of.year = from.year }
+            let .Some(at) = from.day else {
+                left += 1
+                continue
+            }
+            let day = at.to_u64()
+            if (from.month ?? (of.month ?? 0)) != (of.month ?? 0) {
+                left += 1
+                continue
+            }
+            let until = if item.is_object() { day_of(onset.engine.helper.ask.board.text_of(item, "to|until|end|last", onset.engine.helper.ask.board.VALUE_CHARS)) } else { Day { year: .None, month: .None, day: .None } }
+            let to = if until.day is .Some(last) { if (until.month ?? (of.month ?? 0)) != (of.month ?? 0) { 31 } else { last.to_u64() } } else { day }
+            marks.push(Mark { from: day, to: std.num.max(day, to), label: if item.is_object() { onset.engine.helper.ask.board.text_of(item, "label|title|name|text|note|event", onset.engine.helper.ask.board.CELL_CHARS) } else { "" } })
+        }
+    }
+    let (year, month) = (of.year?, of.month?)
+    let first = onset.engine.helper.ask.when.days(year, month, 1)
+    let next = if month == 12 { onset.engine.helper.ask.when.days(year + 1, 1, 1) } else { onset.engine.helper.ask.when.days(year, month + 1, 1) }
+    let days = (next - first).to_u64()
+    marks = [Mark { to: std.num.min(it.to, days), ..it.clone() } for it in marks if it.from <= days]
+    marks.sort_by { a, b => a.from.cmp(b.from) }
+    let named: u64 = 0
+    let kept: Vec<Mark> = []
+    for it in marks {
+        if !it.label.is_empty() {
+            named += 1
+            if named > MOST_MARKS {
+                left += 1
+                kept.push(Mark { label: "", ..it.clone() })
+                continue
+            }
+        }
+        kept.push(it.clone())
+    }
+    .Some(.Month(Month { name: "${onset.engine.helper.ask.when.MONTHS[(month - 1).to_u64()]} $year", before: ((onset.engine.helper.ask.when.weekday(first) + 6) % 7).to_u64(), days, marks: kept, weekdays: [onset.engine.helper.ask.when.WEEKDAYS[(i + 1) % 7][..1].clone() for i in 0..7] }))
+}
+
+/// "9:00", "9 am", "9:30pm", "21h" and "14" in minutes of the day, and where it ends.
+priv fn clock_at(text: str, from: u64) -> Option<(u64, u64)> {
+    let low = onset.core.chars.ascii_lowercase(text)
+    let at = from
+    while at < low.len() && !std.text.is_ascii_digit(low.byte(at)) { at += 1 }
+    let hour: u64 = 0
+    let digits: u64 = 0
+    while at < low.len() && digits < 2 && std.text.is_ascii_digit(low.byte(at)) {
+        hour = hour * 10 + (low.byte(at) - '0').to_u64()
+        digits += 1
+        at += 1
+    }
+    if digits == 0 || (at < low.len() && std.text.is_ascii_digit(low.byte(at))) { return .None }
+    let minute: u64 = 0
+    if at + 2 < low.len() && (low.byte(at) == ':' || low.byte(at) == '.') && std.text.is_ascii_digit(low.byte(at + 1)) && std.text.is_ascii_digit(low.byte(at + 2)) {
+        minute = (low.byte(at + 1) - '0').to_u64() * 10 + (low.byte(at + 2) - '0').to_u64()
+        at += 3
+    }
+    let next = onset.core.chars.skip_spaces(low, at)
+    if low[next..].starts_with("pm") || low[next..].starts_with("p.m") {
+        if hour < 12 { hour += 12 }
+        at = next + 2
+    } else if low[next..].starts_with("am") || low[next..].starts_with("a.m") {
+        if hour == 12 { hour = 0 }
+        at = next + 2
+    }
+    if hour > 24 || minute > 59 || hour * HOUR + minute > 24 * HOUR { return .None }
+    .Some((hour * HOUR + minute, at))
+}
+
+priv fn clock(minutes: u64) -> str { "${minutes / HOUR}:${if minutes % HOUR < 10 { "0" } else { "" }}${minutes % HOUR}" }
+
+/// Monday is 0.
+priv fn weekday_of(text: str) -> Option<u64> {
+    let low = onset.core.chars.ascii_lowercase(text)
+    for i in 0..7 { if low.starts_with(onset.core.chars.ascii_lowercase(onset.engine.helper.ask.when.WEEKDAYS[(i + 1) % 7][..3])) { return .Some(i) } }
+    .None
+}
+
+priv struct Entry { weekday: Option<u64>, at: Option<i64>, start: u64, end: u64, label: str }
+
+/// The week with its hours. None when nothing in it has a day and a time.
+fn week(node: std.json.DocNode, mut left: u64) -> Option<onset.engine.helper.ask.board.Shape> {
+    let list = onset.engine.helper.ask.board.first_of(node, ENTRIES)?
+    if !list.is_array() { return .None }
+    let all: Vec<Entry> = []
+    for i in 0..std.num.min(list.len(), 100) {
+        let .Some(item) = list.at(i) else { break }
+        let day = onset.engine.helper.ask.board.text_of(item, "day|date|weekday|when", onset.engine.helper.ask.board.VALUE_CHARS)
+        // {"day": "Mon", "items": [{"start": "9:00", …}]}
+        if onset.engine.helper.ask.board.first_of(item, "items|events|slots|entries") is .Some(within) && within.is_array() {
+            for j in 0..std.num.min(within.len(), 20) { if within.at(j) is .Some(one) && entry(one, day) is .Some(it) { all.push(it.clone()) } else { left += 1 } }
+        } else if entry(item, day) is .Some(it) { all.push(it.clone()) } else { left += 1 }
+    }
+    if all.is_empty() { return .None }
+    if all.len() > MOST_SLOTS {
+        left += all.len() - MOST_SLOTS
+        all.truncate(MOST_SLOTS)
+    }
+    let days: Vec<str> = []
+    // Which column a day has: from the first date on, or by its name with Monday first.
+    let first: Option<i64> = .None
+    if all.all({ it => it.at is .Some(_) }) { for it in all { first = .Some(std.num.min(first ?? it.at?, it.at?)) } }
+    let placed: Vec<(u64, Entry)> = []
+    let last: u64 = 0
+    for it in all {
+        let place = if first is .Some(from) { (it.at? - from).to_u64() } else { it.weekday? }
+        if place > 6 {
+            left += 1
+            continue
+        }
+        last = std.num.max(last, place)
+        placed.push((place, it.clone()))
+    }
+    if first is .Some(from) {
+        for i in 0..=last {
+            let at = from + i.to_i64()
+            days.push("${onset.engine.helper.ask.when.WEEKDAYS[onset.engine.helper.ask.when.weekday(at).to_u64()][..3]} ${onset.engine.helper.ask.when.civil(at).day}")
+        }
+    } else {
+        for i in 0..=std.num.max(last, 4) { days.push(onset.engine.helper.ask.when.WEEKDAYS[(i + 1) % 7][..3].clone()) }
+    }
+    let from: u64 = 24
+    let to: u64 = 0
+    let slots: Vec<Slot> = []
+    for (day, it) in placed {
+        from = std.num.min(from, it.start / HOUR)
+        to = std.num.max(to, (it.end + HOUR - 1) / HOUR)
+        slots.push(Slot { day, start: it.start, end: it.end, label: it.label.clone(), time: clock(it.start) })
+    }
+    if slots.is_empty() { return .None }
+    // Not less than six hours, or one of them would fill the card.
+    if to - from < 6 {
+        from = std.num.min(from.saturating_sub((6 - (to - from)) / 2), 18)
+        to = std.num.max(to, from + 6)
+    }
+    slots.sort_by { a, b => if a.day == b.day { a.start.cmp(b.start) } else { a.day.cmp(b.day) } }
+    share_lanes(mut slots)
+    .Some(.Week(Week { days, from, to, slots }))
+}
+
+priv fn entry(item: std.json.DocNode, day: str) -> Option<Entry> {
+    if !item.is_object() { return .None }
+    let said = onset.engine.helper.ask.board.text_of(item, "start|from|time|at|hours|begin", onset.engine.helper.ask.board.VALUE_CHARS)
+    let own = if day.is_empty() { said.clone() } else { day.clone() }
+    // "2027-03-14T09:00"
+    if onset.core.strings.find(said, { c => c == 'T' }) is .Some(at) && at == 10 { said = said[11..].clone() }
+    let (start, next) = clock_at(said, 0)?
+    let until = onset.engine.helper.ask.board.text_of(item, "end|to|until|finish", onset.engine.helper.ask.board.VALUE_CHARS)
+    if onset.core.strings.find(until, { c => c == 'T' }) is .Some(at) && at == 10 { until = until[11..].clone() }
+    let end = start + HOUR
+    if clock_at(until, 0) is .Some((found, _)) {
+        end = found
+    } else if clock_at(said, next) is .Some((found, _)) {
+        end = found
+    } else if onset.engine.helper.ask.board.amount(onset.engine.helper.ask.board.text_of(item, "duration|length|minutes", onset.engine.helper.ask.board.VALUE_CHARS)) is .Some(length) && length >= 1.0 && length < 1_440.0 {
+        end = start + length.to_u64()
+    }
+    // Past midnight it goes on to the end of the day.
+    if end <= start { end = if start < 24 * HOUR { 24 * HOUR } else { return .None } }
+    let weekday = weekday_of(own)
+    let at = number_of(day_of(own))
+    if at is .Some(on) { weekday = .Some(((onset.engine.helper.ask.when.weekday(on) + 6) % 7).to_u64()) }
+    if weekday is .None { return .None }
+    .Some(Entry { weekday, at, start, end: std.num.min(end, 24 * HOUR), label: onset.engine.helper.ask.board.text_of(item, "label|title|name|text|event", onset.engine.helper.ask.board.CELL_CHARS) })
+}
+
+/// Those that overlap stand beside each other.
+priv fn share_lanes(mut slots: Vec<Slot>) {
+    let from: u64 = 0
+    while from < slots.len() {
+        let to = from + 1
+        let until = slots[from].end
+        while to < slots.len() && slots[to].day == slots[from].day && slots[to].start < until {
+            until = std.num.max(until, slots[to].end)
+            to += 1
+        }
+        // When each lane is free again.
+        let free: Vec<u64> = []
+        for i in from..to {
+            let start = slots[i].start
+            let lane = free.find_index({ it => it <= start }) ?? free.len()
+            if lane == free.len() { free.push(0) }
+            free[lane] = slots[i].end
+            slots[i].lane = lane
+        }
+        for i in from..to { slots[i].lanes = free.len() }
+        from = to
+    }
+}
+
+// A grid of amounts
+
+priv fn level(node: std.json.DocNode) -> f64 {
+    if node.as_bool() is .Some(yes) { return if yes { 1.0 } else { 0.0 } }
+    let text = onset.core.chars.ascii_lowercase(onset.engine.helper.ask.board.cell(node, onset.engine.helper.ask.board.VALUE_CHARS))
+    if text is "x" | "yes" | "done" | "✓" | "✔" | "✅" { return 1.0 }
+    std.num.max(onset.engine.helper.ask.board.amount(text) ?? 0.0, 0.0)
+}
+
+/// From a date on with one value for each day, or rows with a name and a value for each column.
+fn heat(node: std.json.DocNode) -> Option<onset.engine.helper.ask.board.Shape> {
+    let unit = onset.engine.helper.ask.board.text_of(node, "unit", 8)
+    let found = if node.get("rows") is .Some(rows) && rows.is_array() { by_name(node, rows) } else { by_day(node) }
+    let heat = found?
+    let highest = 0.0f64
+    for row in heat.rows { for one in row.cells { highest = std.num.max(highest, one) } }
+    if !(highest > 0.0 && highest < 1.0e12) { return .None }
+    for row in mut heat.rows { row.cells = [if one < 0.0 { -1.0 } else { one / highest } for one in row.cells] }
+    // Nothing between yes and no needs no scale.
+    let is_plain = highest == 1.0 && heat.rows.all({ row => row.cells.all({ one => one <= 0.0 || one == 1.0 }) })
+    heat.highest = if is_plain { "" } else { onset.engine.helper.ask.board.with_unit(number(highest, if highest < 10.0 && highest != highest.floor() { 1 } else { 0 }), unit) }
+    .Some(.Heat(heat))
+}
+
+priv fn by_name(node: std.json.DocNode, rows: std.json.DocNode) -> Option<Heat> {
+    let columns: Vec<str> = []
+    if onset.engine.helper.ask.board.first_of(node, "columns|labels|days") is .Some(names) && names.is_array() {
+        for i in 0..std.num.min(names.len(), onset.engine.helper.ask.board.MOST_POINTS) { if names.at(i) is .Some(name) { columns.push(onset.engine.helper.ask.board.cell(name, NAME_CHARS)) } }
+    }
+    let all: Vec<HeatRow> = []
+    let count = columns.len()
+    for i in 0..std.num.min(rows.len(), MOST_HABITS) {
+        let .Some(row) = rows.at(i) else { break }
+        let found: Option<std.json.DocNode> = if row.is_array() { .Some(row) } else { onset.engine.helper.ask.board.first_of(row, "values|cells|data|days") }
+        let .Some(values) = found else { continue }
+        if !values.is_array() { continue }
+        let label = onset.engine.helper.ask.board.text_of(row, "label|name|title", NAME_CHARS)
+        // [["Run", 1, 0, 1]]
+        let from: u64 = if label.is_empty() && values.at(0) is .Some(first) && first.is_str() && onset.engine.helper.ask.board.amount(onset.engine.helper.ask.board.cell(first, NAME_CHARS)) is .None {
+            label = onset.engine.helper.ask.board.cell(first, NAME_CHARS)
+            1
+        } else { 0 }
+        let cells: Vec<f64> = []
+        for at in from..std.num.min(values.len(), from + onset.engine.helper.ask.board.MOST_POINTS) { if values.at(at) is .Some(one) { cells.push(level(one)) } }
+        if columns.is_empty() { count = std.num.max(count, cells.len()) }
+        all.push(HeatRow { label, cells })
+    }
+    if all.is_empty() || count == 0 { return .None }
+    for _ in columns.len()..count { columns.push("") }
+    for row in mut all {
+        for _ in row.cells.len()..count { row.cells.push(-1.0) }
+        row.cells.truncate(count)
+    }
+    .Some(Heat { columns, rows: all, highest: "", is_by_day: false })
+}
+
+priv fn by_day(node: std.json.DocNode) -> Option<Heat> {
+    let list = onset.engine.helper.ask.board.first_of(node, "values|days|items|data|cells")?
+    if !list.is_array() || list.len() == 0 { return .None }
+    let start = number_of(day_of(onset.engine.helper.ask.board.text_of(node, "from|start|since|first|date", onset.engine.helper.ask.board.VALUE_CHARS)))
+    let known: Vec<(i64, f64)> = []
+    let most = MOST_WEEKS * 7
+    for i in 0..list.len() {
+        if i > 2 * most { break }
+        let .Some(one) = list.at(i) else { break }
+        if one.is_object() {
+            let at = number_of(day_of(onset.engine.helper.ask.board.text_of(one, "date|day|label|when", onset.engine.helper.ask.board.VALUE_CHARS)))
+            known.push((at?, if onset.engine.helper.ask.board.first_of(one, "value|amount|count|done") is .Some(it) { level(it) } else { 1.0 }))
+        } else {
+            known.push((start? + i.to_i64(), level(one)))
+        }
+    }
+    let first = known[0].0
+    let last = first
+    for (at, _) in known {
+        first = std.num.min(first, at)
+        last = std.num.max(last, at)
+    }
+    // The last year of it.
+    let monday = first - (onset.engine.helper.ask.when.weekday(first) + 6) % 7
+    let end = last - (onset.engine.helper.ask.when.weekday(last) + 6) % 7
+    monday = std.num.max(monday, end - (MOST_WEEKS.to_i64() - 1) * 7)
+    let weeks = ((end - monday) / 7 + 1).to_u64()
+    let rows: Vec<HeatRow> = []
+    for day in 0..7 { rows.push(HeatRow { label: onset.engine.helper.ask.when.WEEKDAYS[(day + 1) % 7][..3].clone(), cells: [{ let at = monday + (7 * week + day).to_i64(); if at < first || at > last { -1.0 } else { 0.0 } } for week in 0..weeks] }) }
+    for (at, value) in known {
+        if at < monday { continue }
+        let place = (at - monday).to_u64()
+        rows[place % 7].cells[place / 7] = value
+    }
+    let columns: Vec<str> = []
+    let before: i64 = 0
+    for week in 0..weeks {
+        // A new month stands above the week that it begins in.
+        let month = onset.engine.helper.ask.when.civil(std.num.min(monday + (7 * week + 6).to_i64(), last)).month
+        columns.push(if month == before { "" } else { onset.engine.helper.ask.when.MONTHS[(month - 1).to_u64()][..3].clone() })
+        before = month
+    }
+    .Some(Heat { columns, rows, highest: "", is_by_day: true })
+}
+
+// Words
+
+/// `word`: what the model called it, which may be its role.
+fn text(node: std.json.DocNode, word: str) -> Option<onset.engine.helper.ask.board.Shape> {
+    let icon = symbol(onset.engine.helper.ask.board.text_of(node, "icon|symbol", NAME_CHARS))
+    let said = onset.engine.helper.ask.board.text_of(node, "text|value|label|content|title", TEXT_CHARS)
+    if word is "icon" | "symbol" {
+        let named = symbol(onset.engine.helper.ask.board.text_of(node, "name|icon|symbol|value", NAME_CHARS))
+        if !named.is_empty() { icon = named }
+        said = onset.engine.helper.ask.board.text_of(node, "text|label", TEXT_CHARS)
+    }
+    if said.is_empty() && icon.is_empty() { return .None }
+    let asked = onset.core.chars.ascii_lowercase(onset.engine.helper.ask.board.text_of(node, "role|style|size", NAME_CHARS))
+    let tone = onset.core.chars.ascii_lowercase(onset.engine.helper.ask.board.text_of(node, "tone|color|emphasis", NAME_CHARS))
+    let role = match if asked.is_empty() { word } else { asked } {
+        "title" | "heading" | "header" | "headline" | "bold" | "strong" => Role.Title
+        "big" | "large" | "hero" | "huge" | "number" | "display" => Role.Big
+        "quiet" | "caption" | "muted" | "small" | "secondary" | "note" | "label" | "footnote" => Role.Quiet
+        _ => if tone is "quiet" | "muted" { Role.Quiet } else { Role.Body }
+    }
+    // A sentence is no figure.
+    if role == .Big && said.len() > 24 { role = .Title }
+    .Some(.Text(Text { text: said, role, is_accent: tone is "accent" | "red" | "strong" | "important" | "warning" || onset.engine.helper.ask.board.is_true(node, "accent"), icon }))
+}
+
+fn tags(node: std.json.DocNode) -> Option<onset.engine.helper.ask.board.Shape> {
+    let all: Vec<str> = []
+    if onset.engine.helper.ask.board.first_of(node, "items|tags|chips|values|labels") is .Some(list) && list.is_array() {
+        for i in 0..list.len() {
+            if all.len() == MOST_TAGS { break }
+            let .Some(one) = list.at(i) else { break }
+            let words = if one.is_object() { onset.engine.helper.ask.board.text_of(one, "label|text|name|value", TAG_CHARS) } else { onset.engine.helper.ask.board.cell(one, TAG_CHARS) }
+            if !words.is_empty() { all.push(words) }
+        }
+    } else {
+        let one = onset.engine.helper.ask.board.text_of(node, "text|label|name|value", TAG_CHARS)
+        if !one.is_empty() { all.push(one) }
+    }
+    if all.is_empty() { .None } else { .Some(.Tags(all)) }
+}
+
+/// "+4%", "up 4%", "−3" and "down 3".
+fn trend_of(text: str) -> Option<Trend> {
+    let low = onset.core.chars.ascii_lowercase(text)
+    if low.starts_with("+") || low.starts_with("up ") || low.starts_with("▲") || low.starts_with("↑") { return .Some(.Up) }
+    if low.starts_with("-") || low.starts_with("−") || low.starts_with("–") || low.starts_with("down ") || low.starts_with("▼") || low.starts_with("↓") { return .Some(.Down) }
+    .None
+}
+
+// How much of a card a part takes
+
+/// In rows of a table, so that a board ends before the screen does. The shell measures it in points.
+fn lines(shape: onset.engine.helper.ask.board.Shape) -> u64 {
+    match shape {
+        .Numbers(_) => 3
+        .Rows(all) => all.len()
+        .Table(table) => table.rows.len() + 1
+        .Bars(all) => all.len()
+        .Line(_) => 5
+        .Steps(all) => all.len()
+        .Compare(_) => 5
+        .Checks(all) => all.len()
+        .Group(group) => lines_of(group.parts, group.flow)
+        .Chart(_) => 6
+        .Pie(_) => 5
+        .Rings(_) => 5
+        .Month(_) => 8
+        .Week(_) => 9
+        .Heat(heat) => heat.rows.len() / 2 + 2
+        .Text(it) => if it.role == .Big { 2 } else { 1 }
+        .Tags(_) => 1
+        .Rule => 1
+    }
+}
+
+fn lines_of(parts: [onset.engine.helper.ask.board.Block], flow: Flow) -> u64 {
+    let sum: u64 = 0
+    let most: u64 = 0
+    for part in parts {
+        sum += lines(part.shape)
+        most = std.num.max(most, lines(part.shape))
+    }
+    match flow {
+        .Row => most
+        .Column => sum
+        .Grid => most * ((parts.len() + 1) / 2)
+    }
+}
+
+// For VoiceOver, and for a question after it
+
+/// One line for each thing in it. Nothing for what `board` says itself.
+fn said(shape: onset.engine.helper.ask.board.Shape) -> Vec<str> {
+    let all: Vec<str> = []
+    match shape {
+        .Chart(chart) => for one in chart.series {
+            let parts: Vec<str> = []
+            for i in 0..one.values.len() { if !one.values[i].is_empty() { parts.push(onset.core.chars.trimmed("${chart.labels[i]} ${one.values[i]}")) } }
+            all.push("${if one.name.is_empty() { "" } else { "${one.name}: " }}${std.text.join(parts, ", ")}")
+        }
+        .Pie(slices) => for it in slices { all.push(onset.engine.helper.ask.board.listed([it.label.clone(), it.value.clone(), it.percent.clone()])) }
+        .Rings(rings) => for it in rings { all.push(onset.engine.helper.ask.board.listed([it.label.clone(), onset.core.chars.trimmed("${it.value} ${it.goal}")])) }
+        .Month(month) => {
+            all.push(month.name.clone())
+            for it in month.marks { all.push(onset.core.chars.trimmed("${if it.to > it.from { "${it.from}–${it.to}" } else { "${it.from}" }} ${it.label}")) }
+        }
+        .Week(week) => for it in week.slots { all.push(onset.core.chars.trimmed("${week.days[it.day]} ${clock(it.start)}–${clock(it.end)} ${it.label}")) }
+        .Heat(heat) => for row in heat.rows {
+            let parts: Vec<str> = []
+            for i in 0..row.cells.len() { if row.cells[i] > 0.0 { parts.push(onset.core.chars.trimmed("${if heat.is_by_day || heat.columns[i].is_empty() { "${i + 1}" } else { heat.columns[i] }} ${if heat.highest.is_empty() { "" } else { "${(row.cells[i] * 100.0 + 0.5).to_u64()}%" }}")) } }
+            if !parts.is_empty() { all.push("${if row.label.is_empty() { "" } else { "${row.label}: " }}${std.text.join(parts, ", ")}") }
+        }
+        .Text(it) => if !it.text.is_empty() { all.push(it.text.clone()) }
+        .Tags(tags) => all.push(std.text.join(tags, ", "))
+        _ => ()
+    }
+    all
+}

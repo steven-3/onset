@@ -81,9 +81,9 @@ test "too many are cut, and the board says how many" {
     assert rows.len() == MOST_ROWS && rows[0].is_picked && !rows[1].is_picked
     let .Line(points) = shape("{\"type\":\"line\",\"items\":[$items]}") else { assert false }
     assert points.len() == MOST_POINTS && points[0].label == "Thing 1" && points[MOST_POINTS - 1].label == "Thing 39" && points[0].height == 0.0 && points[MOST_POINTS - 1].height == 1.0
-    let block = "{\"type\":\"rows\",\"items\":[{\"label\":\"A\"}]}"
-    let .Some(board) = read("{\"blocks\":[$block,$block,$block]}") else { assert false }
-    assert board.blocks.len() == MOST_BLOCKS
+    let block = "{\"type\":\"rows\",\"items\":[$items]}"
+    let .Some(board) = read("{\"blocks\":[$block,$block,$block,$block]}") else { assert false }
+    assert board.blocks.len() == 3 && board.left == .Some(1) && board.label.contains("1 part left out")
     let .Table(table) = shape("{\"type\":\"table\",\"columns\":[\"a\",\"b\",\"c\",\"d\",\"e\"],\"rows\":[[1],[1,2,3,4,5,6]]}") else { assert false }
     assert table.heads.len() == MOST_COLUMNS && table.rows.all({ row => row.cells.len() == MOST_COLUMNS })
 }

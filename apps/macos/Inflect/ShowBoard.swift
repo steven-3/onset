@@ -2,44 +2,71 @@ import AppKit
 import InflectCore
 
 /// What a model filled in by itself: large numbers, rows, a table, bars, amounts over time, steps, a few things beside each
-/// other or a checklist. One of them, or two below each other. Nothing here opens anything.
+/// other or a checklist, and the widgets that it puts together (`ShowWidget`). Nothing here opens anything.
 struct BoardParts: ShownParts {
-    private typealias Bar = DesignTokens.Bar
+    typealias Bar = DesignTokens.Bar
     /// Where the parts stand is found once, from top to bottom, and each is kept as what draws it.
-    private var marks: [(ShowLayout.Canvas) -> Void] = []
-    private var y: CGFloat
-    private let box: CGRect
+    private(set) var marks: [(ShowLayout.Canvas) -> Void] = []
+    var y: CGFloat
+    /// What the part that is added now has for itself. Its height counts for nothing.
+    var box: CGRect
+    var isLarge: Bool
     var bottom: CGFloat { y }
-    let spots: [ShowLayout.Spot] = []
-    let spoken: String
+    var spots: [ShowLayout.Spot] { [] }
+    private(set) var spoken: String
 
     /// `column` is as wide as the words of the card, and `wide` as the card.
     init(_ board: FfiShownBoard, column: CGRect, wide: CGRect) {
-        box = board.blocks.contains { $0.shape.isWide } ? wide : column
+        box = board.size == .large || board.blocks.contains { $0.shape.isWide } ? wide : column
         y = box.minY
+        isLarge = board.size == .large
         spoken = board.label
-        if !board.title.isEmpty {
-            words(board.title, x: box.minX, width: box.width, font: ShowType.strong)
-            y += Space.tight
-        }
-        for (index, block) in board.blocks.enumerated() {
-            if index > 0 { y += Space.row }
-            switch block.shape {
-            case .numbers(let all): add(numbers: all)
-            case .rows(let all): add(rows: all)
-            case .table(let table): add(table: table)
-            case .bars(let all): add(bars: all)
-            case .line(let all): add(line: all)
-            case .steps(let all): add(steps: all)
-            case .compare(let all): add(sides: all)
-            case .checks(let all): add(checks: all)
-            }
-            if !block.note.isEmpty {
+        let empty = self
+        // What would end below the screen is left out, from the end on.
+        for count in (1...max(1, board.blocks.count)).reversed() {
+            self = empty
+            if !board.title.isEmpty {
+                words(board.title, x: box.minX, width: box.width, font: ShowType.strong, most: 2)
                 y += Space.tight
-                words(block.note, x: box.minX, width: box.width, font: ShowType.small, color: Ink.barMuted, most: 2)
             }
+            add(below: Array(board.blocks.prefix(count)), gap: Space.row)
+            let left = (board.left ?? 0) + board.blocks.count - count
+            if left > 0 {
+                y += Space.tight
+                words(widgetLeft(count: UInt64(left)), x: box.minX, width: box.width, font: ShowType.small, color: Ink.barMuted)
+            }
+            if y - box.minY <= Bar.showMost { break }
         }
     }
+
+    mutating func add(_ block: FfiShownBoard.Block) {
+        switch block.shape {
+        case .numbers(let all): add(numbers: all)
+        case .rows(let all): add(rows: all)
+        case .table(let table): add(table: table)
+        case .bars(let all): add(bars: all)
+        case .line(let all): add(line: all)
+        case .steps(let all): add(steps: all)
+        case .compare(let all): add(sides: all)
+        case .checks(let all): add(checks: all)
+        case .group(let group): add(group: group)
+        case .chart(let chart): add(chart: chart)
+        case .pie(let all): add(pie: all)
+        case .rings(let all): add(rings: all)
+        case .month(let month): add(month: month)
+        case .week(let week): add(week: week)
+        case .heat(let heat): add(heat: heat)
+        case .text(let text): add(text: text)
+        case .tags(let all): add(tags: all)
+        case .rule: rule()
+        }
+        if !block.note.isEmpty {
+            y += Space.tight
+            words(block.note, x: box.minX, width: box.width, font: ShowType.small, color: Ink.barMuted, most: 2)
+        }
+    }
+
+    mutating func mark(_ draw: @escaping (ShowLayout.Canvas) -> Void) { marks.append(draw) }
 
     func draw(_ canvas: ShowLayout.Canvas, lit: PillView.Action?) {
         for mark in marks { mark(canvas) }
@@ -47,17 +74,17 @@ struct BoardParts: ShownParts {
 
     // MARK: Parts
 
-    private static func height(_ font: NSFont) -> CGFloat {
+    static func height(_ font: NSFont) -> CGFloat {
         font.pointSize <= TypeSize.small ? Bar.alertRow : font.pointSize <= TypeSize.label ? Bar.showLine : DesignTokens.TypeSize.linePage
     }
 
-    private mutating func text(_ words: String, x: CGFloat, width: CGFloat, middle: CGFloat, font: NSFont = ShowType.line, color: NSColor = Ink.barText,
+    mutating func text(_ words: String, x: CGFloat, width: CGFloat, middle: CGFloat, font: NSFont = ShowType.line, color: NSColor = Ink.barText,
                                align: NSTextAlignment = .left) {
         marks.append { $0.text(words, x: x, width: width, middle: middle, font: font, color: color, align: align) }
     }
 
     /// Lines from `y` on, which ends below them.
-    private mutating func words(_ words: String, x: CGFloat, width: CGFloat, font: NSFont = ShowType.line, color: NSColor = Ink.barText, most: Int = 1) {
+    mutating func words(_ words: String, x: CGFloat, width: CGFloat, font: NSFont = ShowType.line, color: NSColor = Ink.barText, most: Int = 1) {
         let row = Self.height(font)
         let lines = ShowType.lines(words, width: width, font: font, most: most)
         // Without words it still keeps its place.
@@ -67,11 +94,11 @@ struct BoardParts: ShownParts {
         }
     }
 
-    private mutating func fill(_ frame: CGRect, _ color: NSColor, radius: CGFloat = 0) {
+    mutating func fill(_ frame: CGRect, _ color: NSColor, radius: CGFloat = 0) {
         marks.append { $0.fill(frame, color, radius: radius) }
     }
 
-    private mutating func symbol(_ name: String, at center: CGPoint, fit: CGFloat, color: NSColor) {
+    mutating func symbol(_ name: String, at center: CGPoint, fit: CGFloat, color: NSColor) {
         marks.append { $0.symbol(name, at: center, fit: fit, color: color) }
     }
 
@@ -83,7 +110,7 @@ struct BoardParts: ShownParts {
     /// What it takes of the line.
     private static let pickWidth = Space.tight + Space.gap
 
-    private static func widest(_ words: [String], _ font: NSFont = ShowType.line) -> CGFloat { words.map { ceil(PillView.measure($0, font)) }.max() ?? 0 }
+    static func widest(_ words: [String], _ font: NSFont = ShowType.line) -> CGFloat { words.map { ceil(PillView.measure($0, font)) }.max() ?? 0 }
 
     // MARK: Numbers and rows
 
@@ -96,16 +123,20 @@ struct BoardParts: ShownParts {
         for (index, item) in all.enumerated() {
             let x = box.minX + CGFloat(index) * (width + gap)
             y = top
-            if hasLabels { words(item.label, x: x, width: width, font: ShowType.small, color: Ink.barMuted) }
+            let icon = item.icon == nil ? 0 : Space.gap + Space.tight
+            if let name = item.icon { symbol(name, at: CGPoint(x: x + Space.gap / 2, y: y + Bar.alertRow / 2), fit: Space.gap, color: Ink.bloodBright) }
+            if hasLabels || icon > 0 { words(item.label, x: x + icon, width: width - icon, font: ShowType.small, color: Ink.barMuted) }
             words(item.value, x: x, width: width, font: font)
-            if !item.note.isEmpty { words(item.note, x: x, width: width, font: ShowType.small, color: Ink.barMuted, most: 2) }
+            let arrow = item.trend == nil || item.note.isEmpty ? 0 : Space.inset + Space.unit
+            if arrow > 0 { symbol(item.trend == .up ? "arrow.up" : "arrow.down", at: CGPoint(x: x + Space.inset / 2, y: y + Bar.alertRow / 2), fit: Space.inset, color: Ink.barText) }
+            if !item.note.isEmpty { words(item.note, x: x + arrow, width: width - arrow, font: ShowType.small, color: Ink.barMuted, most: 2) }
             end = max(end, y)
         }
         y = end
     }
 
     /// The hairline between two rows.
-    private mutating func rule() { fill(CGRect(x: box.minX, y: y, width: box.width, height: Space.hairline), Ink.barControl) }
+    mutating func rule() { fill(CGRect(x: box.minX, y: y, width: box.width, height: Space.hairline), Ink.barControl) }
 
     private mutating func add(rows all: [FfiShownBoard.Item]) {
         let values = min(box.width / 2, Self.widest(all.map(\.value), ShowType.strong))
@@ -195,7 +226,7 @@ struct BoardParts: ShownParts {
 
     /// The hill of the weather: its upper edge is the amount, and not from zero on, so the lowest and the highest have their numbers.
     private mutating func add(line all: [FfiShownBoard.Point]) {
-        let hill = CGRect(x: box.minX, y: y + Bar.showLine, width: box.width, height: Bar.showHill)
+        let hill = CGRect(x: box.minX, y: y + Bar.showLine, width: box.width, height: large(Bar.showHill))
         let heights = all.map(\.height), column = hill.width / CGFloat(all.count)
         func center(_ index: Int) -> CGFloat { hill.minX + (CGFloat(index) + 0.5) * column }
         func top(_ index: Int) -> CGFloat { hill.minY + (1 - Hill.share(heights[index])) * hill.height }
@@ -308,12 +339,15 @@ struct BoardParts: ShownParts {
     }
 }
 
-private extension FfiShownBoard.Shape {
+extension FfiShownBoard.Shape {
     /// It takes the whole card and not only the column of its words.
     var isWide: Bool {
         switch self {
         case .table(let table): table.heads.count > 2
         case .compare(let sides): sides.count > 2
+        case .group, .week: true
+        case .chart(let chart): chart.labels.count * (chart.kind == .columns ? chart.series.count : 1) > 8
+        case .heat(let heat): heat.columns.count > 20
         default: false
         }
     }
