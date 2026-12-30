@@ -627,6 +627,37 @@ priv fn words() -> Vec<Word> {
         Word { name: "ASK_REPEAT_UNCLEAR", text: onset.core.copy.ASK_REPEAT_UNCLEAR.clone() },
         Word { name: "ASK_REPEAT_UNCLEAR_ABOUT", text: onset.core.copy.ASK_REPEAT_UNCLEAR_ABOUT.clone() },
         Word { name: "CHANGE_NONE_ABOUT", text: onset.core.copy.CHANGE_NONE_ABOUT.clone() },
+        Word { name: "FILE_OPENED", text: onset.core.copy.FILE_OPENED.clone() },
+        Word { name: "FILE_SHOWN", text: onset.core.copy.FILE_SHOWN.clone() },
+        Word { name: "FILE_SHOWN_ABOUT", text: onset.core.copy.FILE_SHOWN_ABOUT.clone() },
+        Word { name: "FILE_IN_FINDER", text: onset.core.copy.FILE_IN_FINDER.clone() },
+        Word { name: "FILE_NONE", text: onset.core.copy.FILE_NONE.clone() },
+        Word { name: "FILE_NONE_ABOUT", text: onset.core.copy.FILE_NONE_ABOUT.clone() },
+        Word { name: "FOLDER_HOME", text: onset.core.copy.FOLDER_HOME.clone() },
+        Word { name: "FOLDER_ICLOUD", text: onset.core.copy.FOLDER_ICLOUD.clone() },
+        Word { name: "FOLDER_FAILED", text: onset.core.copy.FOLDER_FAILED.clone() },
+        Word { name: "APPS_NONE_OPEN", text: onset.core.copy.APPS_NONE_OPEN.clone() },
+        Word { name: "APP_IN_FRONT", text: onset.core.copy.APP_IN_FRONT.clone() },
+        Word { name: "APP_IS_HIDDEN", text: onset.core.copy.APP_IS_HIDDEN.clone() },
+        Word { name: "APP_ASKED_ABOUT", text: onset.core.copy.APP_ASKED_ABOUT.clone() },
+        Word { name: "APP_KEPT", text: onset.core.copy.APP_KEPT.clone() },
+        Word { name: "OTHERS_HIDDEN", text: onset.core.copy.OTHERS_HIDDEN.clone() },
+        Word { name: "OTHERS_NONE", text: onset.core.copy.OTHERS_NONE.clone() },
+        Word { name: "WINDOW_MINIMIZED", text: onset.core.copy.WINDOW_MINIMIZED.clone() },
+        Word { name: "PANE_FAILED", text: onset.core.copy.PANE_FAILED.clone() },
+        Word { name: "PANE_SWITCH", text: onset.core.copy.PANE_SWITCH.clone() },
+        Word { name: "PANE_SWITCH_ABOUT", text: onset.core.copy.PANE_SWITCH_ABOUT.clone() },
+        Word { name: "DISPLAY_FAILED", text: onset.core.copy.DISPLAY_FAILED.clone() },
+        Word { name: "STEPS_WORKING", text: onset.core.copy.STEPS_WORKING.clone() },
+        Word { name: "STEPS_DONE", text: onset.core.copy.STEPS_DONE.clone() },
+        Word { name: "STEPS_NONE", text: onset.core.copy.STEPS_NONE.clone() },
+        Word { name: "STEP_OPENED", text: onset.core.copy.STEP_OPENED.clone() },
+        Word { name: "STEP_LEFT", text: onset.core.copy.STEP_LEFT.clone() },
+        Word { name: "STEP_RIGHT", text: onset.core.copy.STEP_RIGHT.clone() },
+        Word { name: "STEP_DONE", text: onset.core.copy.STEP_DONE.clone() },
+        Word { name: "STEP_NOT_DONE", text: onset.core.copy.STEP_NOT_DONE.clone() },
+        Word { name: "STEP_TWO", text: onset.core.copy.STEP_TWO.clone() },
+        Word { name: "STEP_ALONE", text: onset.core.copy.STEP_ALONE.clone() },
         Word { name: "CHANGE_WHICH", text: onset.core.copy.CHANGE_WHICH.clone() },
         Word { name: "CHANGE_NO_DAY", text: onset.core.copy.CHANGE_NO_DAY.clone() },
         Word { name: "CHANGE_WHEN", text: onset.core.copy.CHANGE_WHEN.clone() },
@@ -841,6 +872,14 @@ priv fn say(s: Say) -> Option<str> {
         "brief_first" => .Some(onset.core.copy.brief_first(s.text, s.text))
         "brief_leave_by" => .Some(onset.core.copy.brief_leave_by(s.text, s.text))
         "brief_leave_now" => .Some(onset.core.copy.brief_leave_now(s.text))
+        "file_failed" => .Some(onset.core.copy.file_failed(s.text))
+        "file_none" => .Some(onset.core.copy.file_none(s.text))
+        "app_quit" => .Some(onset.core.copy.app_quit(s.text))
+        "app_asked" => .Some(onset.core.copy.app_asked(s.text))
+        "app_hidden" => .Some(onset.core.copy.app_hidden(s.text))
+        "app_failed" => .Some(onset.core.copy.app_failed(s.text))
+        "apps_open" => .Some(onset.core.copy.apps_open(s.number))
+        "steps_some" => .Some(onset.core.copy.steps_some(s.number, s.number))
         "app_none" => .Some(onset.core.copy.app_none(s.text))
         "apps_several" => .Some(onset.core.copy.apps_several(s.text))
         "ask_reminder_when" => {

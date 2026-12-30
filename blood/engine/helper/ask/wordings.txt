@@ -265,7 +265,253 @@ Open https://github.com/Features = page https://github.com/Features
 Open http://example.org/a-b_c = page https://example.org/a-b_c
 Open bbc.co.uk = page https://bbc.co.uk
 
+== files
+Pull up my resume = file? resum
+Open my resume = file? resum
+Bring up the lease agreement = file? leas agreement
+Can you pull up my resume? = file? resum
+Open my note = file? not
+Open the budget spreadsheet = file budget .xlsx
+Can you open the budget spreadsheet? = file budget .xlsx
+Find the budget spreadsheet = file budget .xlsx
+Show me the budget spreadsheet = file budget .xlsx
+Open the spreadsheet about the budget = file budget .xlsx
+Pull up the tax return PDF = file tax return .pdf
+Open the terms and conditions PDF = file term condition .pdf
+Find the PDF I downloaded yesterday = file .pdf downloaded since December 22
+Find the PDF that I downloaded yesterday = file .pdf downloaded since December 22
+Open the PDF from yesterday = file .pdf since December 22
+Open the PDF I just downloaded = file .pdf downloaded
+Where is the PDF I downloaded yesterday? = file .pdf downloaded since December 22 shown
+Where's the budget spreadsheet? = file budget .xlsx shown
+Open the last thing I downloaded = file latest downloaded
+Open the last file I downloaded = file latest downloaded
+Pull up the latest download = file latest in Downloads
+Open the latest PDF = file latest .pdf
+Open the last PDF I downloaded = file latest .pdf downloaded
+Open the presentation I worked on yesterday = file .pptx changed since December 22
+Show me the documents I edited today = file .pdf changed since today
+Open the file called meeting notes = file meet not
+Open the budget file = file budget
+Open the folder called Taxes = file tax folder
+Open my taxes folder = file tax folder
+Show my Downloads = folder Downloads
+Open Downloads = folder Downloads
+Open my downloads folder = folder Downloads
+Open my documents = folder Documents
+Open the documents folder = folder Documents
+Open my desktop folder = folder Desktop
+Open iCloud Drive = folder ICloud
+Open the pictures folder = folder Pictures
+Open report.pdf = file report .pdf
+Open notes.md = file not .md
+Open main.rs = file main .rs
+Open setup.sh = file setup .sh
+Find the vacation photos from last week = file vacation .png since December 15
+
+== pages
+Pull up my Gmail = page https://mail.google.com/mail/u/0/
+Open Gmail = page https://mail.google.com/mail/u/0/
+Go to YouTube = page https://www.youtube.com/
+Open YouTube = page https://www.youtube.com/
+Open Google Maps = page https://www.google.com/maps
+Search YouTube for lo-fi = page https://www.youtube.com/results?search_query=lo%2Dfi
+Search YouTube for lo-fi, please = page https://www.youtube.com/results?search_query=lo%2Dfi
+Can you search YouTube for lo-fi? = page https://www.youtube.com/results?search_query=lo%2Dfi
+Open YouTube and search for lo-fi = page https://www.youtube.com/results?search_query=lo%2Dfi
+Play lo-fi on YouTube = page https://www.youtube.com/results?search_query=lo%2Dfi
+Look up flights to Lisbon on Google Flights = page https://www.google.com/travel/flights?q=flights%20to%20Lisbon
+Find a desk lamp on Amazon = page https://www.amazon.com/s?k=desk%20lamp
+Find me a desk lamp on Amazon = page https://www.amazon.com/s?k=desk%20lamp
+Search for salt and pepper on Wikipedia = page https://en.wikipedia.org/w/index.php?search=salt%20and%20pepper
+Search Gmail for the invoice = page https://mail.google.com/mail/u/0/#search/invoice
+Directions to the airport = page https://maps.apple.com/?daddr=the%20airport
+Give me directions to the airport = page https://maps.apple.com/?daddr=the%20airport
+Get me directions from Rome to Oslo = page https://maps.apple.com/?daddr=Oslo&saddr=Rome
+Directions to the airport on Google Maps = page https://www.google.com/maps/dir/?api=1&destination=the%20airport
+Navigate to Alexanderplatz = page https://maps.apple.com/?daddr=Alexanderplatz
+
+== running apps
+Hide everything else = hide the others
+Hide the other windows = hide the others
+Hide all other apps = hide the others
+Hide everything except Safari = hide all but Safari
+Hide everything but Safari = hide all but Safari
+Hide all apps except for Google Chrome = hide all but Google Chrome
+Hide everything but this = hide the others
+Hide Spotify = hide Spotify
+Can you hide Spotify? = hide Spotify
+Hide this = hide
+Minimize this = minimize
+Minimize the window = minimize
+Minimize Slack = minimize Slack
+Quit Zoom = quit Zoom
+Quit Spotify = quit Spotify
+Close Spotify = quit Spotify
+Close the Spotify app = quit Spotify
+What's open? = list the apps
+What's open right now? = list the apps
+What apps are open? = list the apps
+Which apps are running? = list the apps
+What's running? = list the apps
+
+== system settings
+Open Bluetooth settings = settings com.apple.BluetoothSettings
+Open the Bluetooth settings = settings com.apple.BluetoothSettings
+Can you open the Wi-Fi settings? = settings com.apple.wifi-settings-extension
+Open settings for notifications = settings com.apple.Notifications-Settings.extension
+Open the microphone permissions = settings com.apple.settings.PrivacySecurity.extension?Privacy_Microphone
+Show me the screen recording permission = settings com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture
+Take me to display settings = settings com.apple.Displays-Settings.extension
+Switch to dark mode = switch com.apple.Appearance-Settings.extension
+Turn on dark mode = switch com.apple.Appearance-Settings.extension
+Turn Bluetooth off = switch com.apple.BluetoothSettings
+Turn off the screen = screen to sleep
+Turn the display off = screen to sleep
+Put the display to sleep = screen to sleep
+
+== several at once
+Open Slack and Notes side by side = Open Slack + open Notes beside
+Open Slack and Notes = Open Slack + open Notes
+Open Slack, Notes and my calendar = Open Slack + open Notes + open my calendar
+Put Slack and Notes side by side = open Slack + open Notes beside
+Put Slack next to Notes = open Slack + open Notes beside
+Open Slack on the left and Notes on the right = Open Slack left + open Notes right
+Pull up my calendar and play some music = Pull up my calendar + play some music
+Pull up my calendar and then play some music = Pull up my calendar + play some music
+Set me up for work: open Slack, T3 Code and my calendar = open Slack + open T3 Code + open my calendar
+Open Gmail and Slack = Open Gmail + open Slack
+Open github.com and gitlab.com = Open github.com + open gitlab.com
+Hide Slack and Zoom = hide Slack + hide Zoom
+Open Slack and remind me at 5 to call the bank = Open Slack + remind me at 5 to call the bank
+Turn the volume down and open Notes = Turn the volume down + open Notes
+Search YouTube for lo-fi and quit Zoom = Search YouTube for lo-fi + quit Zoom
+Open my Downloads and the budget spreadsheet = Open my Downloads + open the budget spreadsheet
+Quit Zoom, open Notes and set a timer for 10 minutes = Quit Zoom + open Notes + set a timer for 10 minutes
+
 == question
+Open a file and read it to me
+Open a PDF
+Find a PDF about whales
+Find me a spreadsheet template
+Find the best spreadsheet app
+Find my keys
+Find my phone
+Find my cat
+Find the time
+Find the folder structure of React
+Show me a document about whales
+Show me the document type
+Show me pictures of capybaras
+Show me the picture
+Show me the video
+Open the document
+Open the presentation mode
+Open the picture of Ada
+How do I open a PDF?
+How do I find a file on my Mac?
+Can you open PDFs?
+Did I download the PDF?
+Where is my wallet?
+Where is Anna?
+Where are my keys?
+What is in my Downloads?
+Delete the budget spreadsheet
+Move the budget spreadsheet to my desktop
+Rename the budget spreadsheet
+Send the budget spreadsheet to Kim
+Print the budget spreadsheet
+Summarize the budget spreadsheet
+Open the budget spreadsheet and add a row
+Make a budget spreadsheet
+Create a folder called Taxes
+Empty the trash
+Open my eyes
+Open my heart
+Open my mind
+Pull up a chair
+Pull up a list of whales
+Show the desktop
+What's trending on YouTube?
+Is YouTube down?
+How do I search YouTube?
+Search
+Search for it
+Search it
+Search the web for whales
+Search my mind
+Look up whales
+Look it up
+Find it on Amazon
+Find me on Facebook
+What can I find on Amazon?
+How much is a lamp on Amazon?
+Buy a lamp on Amazon
+Order a lamp on Amazon
+Post this on Reddit
+Google is down
+Who owns YouTube?
+Download the video from YouTube
+Go to YouTube and like the video
+How do I get to the airport?
+Directions to assemble the desk
+Directions to make pasta
+Directions
+Give me directions
+How far is the airport?
+What's open near me?
+What's open source?
+What's open on Sunday?
+What's running late?
+What's running through your mind?
+Hide
+Hide the button on hover
+Hide my email address
+Hide and seek
+Hide the body
+Minimize the risk
+Minimize costs
+Quit smoking
+Quit my job
+Quit
+Quit it
+Close the deal
+Close the tab
+Close all tabs
+Close the window
+Quit everything
+How do I quit Vim?
+Force quit Zoom
+Restart Zoom
+Why did Zoom quit?
+Turn on the lights
+Turn off the oven
+Turn on the TV
+Turn off notifications
+Open notification settings for Slack
+Change the Bluetooth settings
+How do I open the Bluetooth settings?
+What are my Bluetooth settings?
+Is Bluetooth on?
+Is dark mode better?
+Make a dark mode for my website
+Turn on dark mode in my app
+Lock my Mac
+Shut down my Mac
+Restart my Mac
+Put my Mac to sleep
+Open Slack and tell Kim I am late
+Open Slack and send a message to Kim
+Open Slack or Notes
+Open Slack and Notes when I get home
+Open mail and delete everything
+Slack and Notes
+Compare Slack and Notes
+Put salt and pepper on the table
+Put lunch on my calendar tomorrow at 1, invite Ada
+What is the capital of France and open Slack
+Tell me a joke and open Slack
+Play chess and open the board
 Can you set reminders?
 Can you create reminders for me?
 Do you do reminders?
@@ -487,7 +733,6 @@ Open the last file
 Open the thread about the login page
 Open my bank account
 Open my calendar settings
-Open my note
 Open the notes from yesterday
 Open doors for the team
 Launch a website
@@ -499,14 +744,11 @@ Start recording
 Start the meeting
 Start the dishwasher
 Start a new thread
-Switch to dark mode
 Switch to the other window
 Run Spotify
 Run the tests
 Run rm -rf
 Execute Terminal
-Quit Spotify
-Close Spotify
 Install Spotify
 Delete Spotify
 Go to sleep
@@ -517,11 +759,6 @@ What is github.com?
 Is github.com down?
 Search github.com for Blood
 Go to github.com and star it
-Open github.com and gitlab.com
-Open main.rs
-Open notes.md
-Open setup.sh
-Open report.pdf
 Open 192.168.0.1
 Open localhost
 Open kim@example.com

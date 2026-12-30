@@ -35,7 +35,11 @@ What you say with **Talk to Onset** (Settings > Helper, off until you turn it on
 
 So that Buddy can say what your services cost, Onset notes each request to one in `model-usage.jsonl` in its folder on your Mac: when it was, whether it was for Buddy or a dictation, the service and the model, how many tokens it used and what it cost. Nothing you said and no answer is in it, and it is sent nowhere. You can delete the file at any time.
 
-Asked for the battery, the storage or the volume, Buddy reads them from macOS and shows them. Asked to play, pause or skip, he tells Music or Spotify, whichever plays, and reads whether it plays, with the title and the artist, for the card. macOS asks you first, once for each of the two. Asked for one song, he looks in your Music library on this Mac, or has the service that answers your questions look for its page at Spotify, which gets the name of the song and the singer and nothing else. Asked to move a window, he moves the one in front and reads its size and place. None of that is kept, and nothing else of it is sent. He does not know the name of your Wi-Fi: macOS tells it only to apps that may know where you are, and Onset never asks for that.
+Asked for the battery, the storage or the volume, Buddy reads them from macOS and shows them. Asked to play, pause or skip, he tells Music or Spotify, whichever plays, and reads whether it plays, with the title and the artist, for the card. macOS asks you first, once for each of the two. Asked for one song, he looks in your Music library on this Mac, or has the service that answers your questions look for its page at Spotify, which gets the name of the song and the singer and nothing else. Asked to move a window, he moves the one in front and reads its size and place. None of that is kept, and nothing else of it is sent.
+
+Asked to open a file, Buddy asks Spotlight on this Mac for files of your own folders with that name, kind or date. He reads their names, folders, kinds and dates, and not what is in them. Asked what is open, he reads the names of the apps that run. All of that stays on your Mac: it is on the card, no service gets it, and it is not in the log. With **Save conversations** on, the words of the card are in that file. A page or a search that you ask for opens in your browser, and that site gets the words of your search.
+
+He does not know the name of your Wi-Fi: macOS tells it only to apps that may know where you are, and Onset never asks for that.
 
 ## What leaves your Mac
 

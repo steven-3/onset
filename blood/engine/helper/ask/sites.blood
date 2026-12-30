@@ -1,0 +1,201 @@
+/// "Search YouTube for lo-fi", "pull up my Gmail", "directions to the airport": pages of a few well-known sites. Their
+/// addresses are fixed here, and the words of the user are only encoded into them. Every other site needs its domain, as
+/// in `launch`.
+namespace onset.engine.helper.ask.sites
+
+@derive(Eq)
+struct Page {
+    /// As a card names it.
+    name: str
+    /// With https.
+    address: str
+}
+
+/// `search` ends where the words go. Empty where a site has none without a sign-in.
+priv struct Site { names: str, name: str, home: str, search: str }
+
+priv const QUERY_CHARS: u64 = 200
+
+priv const SITES: [Site; 45] = [
+    Site { names: "gmail|g_mail|google_mail", name: "Gmail", home: "https://mail.google.com/mail/u/0/", search: "https://mail.google.com/mail/u/0/#search/" }
+    Site { names: "youtube_music|you_tube_music", name: "YouTube Music", home: "https://music.youtube.com/", search: "https://music.youtube.com/search?q=" }
+    Site { names: "youtube|you_tube", name: "YouTube", home: "https://www.youtube.com/", search: "https://www.youtube.com/results?search_query=" }
+    Site { names: "google_maps", name: "Google Maps", home: "https://www.google.com/maps", search: "https://www.google.com/maps/search/?api=1&query=" }
+    Site { names: "google_flights|google_flight", name: "Google Flights", home: "https://www.google.com/travel/flights", search: "https://www.google.com/travel/flights?q=" }
+    Site { names: "google_hotels", name: "Google Hotels", home: "https://www.google.com/travel/hotels", search: "https://www.google.com/travel/search?q=" }
+    Site { names: "google_calendar", name: "Google Calendar", home: "https://calendar.google.com/", search: "https://calendar.google.com/calendar/u/0/r/search?q=" }
+    Site { names: "google_drive", name: "Google Drive", home: "https://drive.google.com/drive/", search: "https://drive.google.com/drive/search?q=" }
+    Site { names: "google_docs", name: "Google Docs", home: "https://docs.google.com/document/", search: "https://docs.google.com/document/?q=" }
+    Site { names: "google_sheets", name: "Google Sheets", home: "https://docs.google.com/spreadsheets/", search: "https://docs.google.com/spreadsheets/?q=" }
+    Site { names: "google_slides", name: "Google Slides", home: "https://docs.google.com/presentation/", search: "https://docs.google.com/presentation/?q=" }
+    Site { names: "google_photos", name: "Google Photos", home: "https://photos.google.com/", search: "https://photos.google.com/search/" }
+    Site { names: "google_images|google_image_search", name: "Google Images", home: "https://images.google.com/", search: "https://www.google.com/search?udm=2&q=" }
+    Site { names: "google_news", name: "Google News", home: "https://news.google.com/", search: "https://news.google.com/search?q=" }
+    Site { names: "google_scholar", name: "Google Scholar", home: "https://scholar.google.com/", search: "https://scholar.google.com/scholar?q=" }
+    Site { names: "google_translate", name: "Google Translate", home: "https://translate.google.com/", search: "" }
+    Site { names: "google", name: "Google", home: "https://www.google.com/", search: "https://www.google.com/search?q=" }
+    Site { names: "bing", name: "Bing", home: "https://www.bing.com/", search: "https://www.bing.com/search?q=" }
+    Site { names: "duckduckgo|duck_duck_go", name: "DuckDuckGo", home: "https://duckduckgo.com/", search: "https://duckduckgo.com/?q=" }
+    Site { names: "amazon", name: "Amazon", home: "https://www.amazon.com/", search: "https://www.amazon.com/s?k=" }
+    Site { names: "ebay|e_bay", name: "eBay", home: "https://www.ebay.com/", search: "https://www.ebay.com/sch/i.html?_nkw=" }
+    Site { names: "etsy", name: "Etsy", home: "https://www.etsy.com/", search: "https://www.etsy.com/search?q=" }
+    Site { names: "walmart", name: "Walmart", home: "https://www.walmart.com/", search: "https://www.walmart.com/search?q=" }
+    Site { names: "best_buy|bestbuy", name: "Best Buy", home: "https://www.bestbuy.com/", search: "https://www.bestbuy.com/site/searchpage.jsp?st=" }
+    Site { names: "ikea", name: "IKEA", home: "https://www.ikea.com/", search: "https://www.ikea.com/us/en/search/?q=" }
+    Site { names: "wikipedia", name: "Wikipedia", home: "https://en.wikipedia.org/", search: "https://en.wikipedia.org/w/index.php?search=" }
+    Site { names: "reddit", name: "Reddit", home: "https://www.reddit.com/", search: "https://www.reddit.com/search/?q=" }
+    Site { names: "github|git_hub", name: "GitHub", home: "https://github.com/", search: "https://github.com/search?q=" }
+    Site { names: "stack_overflow|stackoverflow", name: "Stack Overflow", home: "https://stackoverflow.com/", search: "https://stackoverflow.com/search?q=" }
+    Site { names: "hacker_news", name: "Hacker News", home: "https://news.ycombinator.com/", search: "https://hn.algolia.com/?q=" }
+    Site { names: "twitter|x", name: "X", home: "https://x.com/", search: "https://x.com/search?q=" }
+    Site { names: "linkedin|linked_in", name: "LinkedIn", home: "https://www.linkedin.com/", search: "https://www.linkedin.com/search/results/all/?keywords=" }
+    Site { names: "pinterest", name: "Pinterest", home: "https://www.pinterest.com/", search: "https://www.pinterest.com/search/pins/?q=" }
+    Site { names: "twitch", name: "Twitch", home: "https://www.twitch.tv/", search: "https://www.twitch.tv/search?term=" }
+    Site { names: "netflix", name: "Netflix", home: "https://www.netflix.com/", search: "https://www.netflix.com/search?q=" }
+    Site { names: "imdb", name: "IMDb", home: "https://www.imdb.com/", search: "https://www.imdb.com/find/?q=" }
+    Site { names: "yelp", name: "Yelp", home: "https://www.yelp.com/", search: "https://www.yelp.com/search?find_desc=" }
+    Site { names: "facebook", name: "Facebook", home: "https://www.facebook.com/", search: "https://www.facebook.com/search/top/?q=" }
+    Site { names: "facebook_marketplace", name: "Facebook Marketplace", home: "https://www.facebook.com/marketplace/", search: "https://www.facebook.com/marketplace/search/?query=" }
+    Site { names: "instagram", name: "Instagram", home: "https://www.instagram.com/", search: "" }
+    Site { names: "tiktok|tik_tok", name: "TikTok", home: "https://www.tiktok.com/", search: "https://www.tiktok.com/search?q=" }
+    Site { names: "whatsapp_web", name: "WhatsApp Web", home: "https://web.whatsapp.com/", search: "" }
+    Site { names: "outlook_on_the_web|hotmail", name: "Outlook", home: "https://outlook.live.com/mail/", search: "" }
+    Site { names: "icloud", name: "iCloud", home: "https://www.icloud.com/", search: "" }
+    Site { names: "airbnb|air_bnb", name: "Airbnb", home: "https://www.airbnb.com/", search: "" }
+]
+
+priv const BROWSER: str = "in|on|with my|the|a? browser|web_browser|web"
+
+/// "Search YouTube for", before the site and behind it.
+priv const LOOK_ON: str = "search|search_on|search_in|look_on|look_through|browse|check my|the?"
+priv const LOOK_FOR: str = "for|to_find"
+/// "Look up … on YouTube"
+priv const LOOK_UP: str = "search_for|search|look_up|look_for|find|find_me|show_me|show|get_me|pull_up|bring_up|play|open|watch me?"
+/// "Open YouTube and search for …"
+priv const GO: str = "open|open_up|go_to|pull_up|bring_up|launch|visit my|the?"
+priv const THEN: str = "and then? search_for|search|look_for|look_up|find|play me?"
+/// `launch` opens an app of this name first, where these words may mean one.
+priv const VISIT: str = "go_to|visit|take_me_to|browse_to|show_me|show|get_me my|the?"
+
+/// The site that is named from `from` on, by its longest name, and where that ends.
+priv fn named(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<(u64, u64)> {
+    let best: Option<(u64, u64)> = .None
+    for i in 0..SITES.len() { if onset.engine.helper.ask.words.follows(words, from, SITES[i].names) is .Some(end) && (best is .None || best is .Some((_, before)) && end > before) { best = .Some((i, end)) } }
+    best
+}
+
+fn understand(text: str) -> Option<Page> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to || onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    let words = all[range.from..range.to]
+    if directions(words) is .Some(page) { return .Some(page) }
+    // "Search YouTube for lo-fi"
+    if onset.engine.helper.ask.words.follows(words, 0, LOOK_ON) is .Some(at) && named(words, at) is .Some((site, end)) && onset.engine.helper.ask.words.follows(words, end, LOOK_FOR) is .Some(from) { return search(site, words[from..]) }
+    // "Look up flights to Lisbon on Google Flights"
+    if onset.engine.helper.ask.words.follows(words, 0, LOOK_UP) is .Some(from) {
+        for at in from + 1..words.len() { if onset.engine.helper.ask.words.follows(words, at, "on|in|with|using my|the?") is .Some(start) && named(words, start) is .Some((site, end)) && end == words.len() { return search(site, words[from..at]) } }
+    }
+    if onset.engine.helper.ask.words.follows(words, 0, VISIT) is .Some(at) && named(words, at) is .Some((site, end)) && (end == words.len() || onset.engine.helper.ask.words.follows(words, end, BROWSER) == .Some(words.len())) { return .Some(home(site)) }
+    .None
+}
+
+/// "Open YouTube and look for lo-fi" is one thing, although it says "and".
+fn goes_and_looks(text: str) -> Option<Page> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to || onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    let words = all[range.from..range.to]
+    let at = onset.engine.helper.ask.words.follows(words, 0, GO)?
+    let (site, end) = named(words, at)?
+    search(site, words[onset.engine.helper.ask.words.follows(words, end, THEN)?..])
+}
+
+priv fn home(site: u64) -> Page { Page { name: SITES[site].name.clone(), address: SITES[site].home.clone() } }
+
+/// The first page of the site with this name. For names that are no app of this Mac.
+fn of_name(name: str) -> Option<Page> {
+    let words = onset.engine.helper.ask.words.words_of(name)
+    if words.is_empty() { return .None }
+    let (site, end) = named(words, 0)?
+    if end == words.len() || onset.engine.helper.ask.words.follows(words, end, BROWSER) == .Some(words.len()) { .Some(home(site)) } else { .None }
+}
+
+priv fn search(site: u64, words: [onset.engine.helper.ask.words.Word]) -> Option<Page> {
+    if SITES[site].search.is_empty() { return .None }
+    .Some(Page { name: SITES[site].name.clone(), address: "${SITES[site].search}${encoded(meant(words)?)}" })
+}
+
+/// What is looked for, when it says something by itself.
+priv fn meant(words: [onset.engine.helper.ask.words.Word]) -> Option<str> {
+    let from = onset.engine.helper.ask.words.follows(words, 0, "a|an|some|the?") ?? 0
+    if from >= words.len() || (words.len() == 1 && words[0].low is "it" | "that" | "this" | "them" | "me" | "him" | "her" | "something" | "anything" | "stuff" | "things") { return .None }
+    let said = onset.core.strings.trim_set(onset.engine.helper.tidy(onset.engine.helper.ask.words.written(words[from..]), QUERY_CHARS), "\"“”'‘’ …").to_owned()
+    if said.is_empty() { .None } else { .Some(said) }
+}
+
+/// Everything but letters and digits as %XX.
+fn encoded(text: str) -> str {
+    let out = ""
+    let digits = "0123456789ABCDEF"
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if std.text.is_ascii_alnum(b) {
+            out.push(text[i..i + 1])
+        } else {
+            let (high, low) = ((b / 16).to_u64(), (b % 16).to_u64())
+            out.push("%${digits[high..high + 1]}${digits[low..low + 1]}")
+        }
+    }
+    out
+}
+
+// The way somewhere
+
+priv const WAY: str = "give_me|show_me|get_me|get|pull_up|bring_up|open|find|find_me|i_need? the|some? directions|driving_directions|walking_directions|transit_directions|route|way|navigation"
+priv const NAVIGATE: str = "navigate|navigate_me"
+priv const MAPS: str = "on|in|with|using the|my? google_maps|apple_maps|maps"
+
+/// "Directions to assemble the desk" and "directions to use it" are about how something is done.
+priv fn is_done(word: str) -> bool {
+    match word {
+        "make" | "use" | "do" | "build" | "assemble" | "install" | "cook" | "bake" | "play" | "set" | "open" | "change" | "fix" | "put" | "take" | "apply" | "prepare" | "knit" | "sew" | "clean" | "wash" | "fold" | "follow" | "reset" | "write" | "create" |
+            "it" | "this" | "that" | "a" | "an" | "be" | "get" | "go" | "tie" | "draw" | "mix" | "my_agent" | "chatgpt" | "claude" => true
+        _ => false
+    }
+}
+
+/// In the maps of macOS, or on Google Maps when that was said.
+priv fn directions(words: [onset.engine.helper.ask.words.Word]) -> Option<Page> {
+    let start = onset.engine.helper.ask.words.furthest(words, 0, [WAY, NAVIGATE])?
+    let to = words.len()
+    let is_google = false
+    for at in start..words.len() {
+        if onset.engine.helper.ask.words.follows(words, at, MAPS) == .Some(words.len()) {
+            to = at
+            is_google = onset.engine.helper.ask.words.has(words[at..], "google")
+            break
+        }
+    }
+    let origin = ""
+    let at = start
+    if onset.engine.helper.ask.words.at(words, at) == "from" {
+        let middle: Option<u64> = for i in at + 2..to { if words[i].low == "to" { break .Some(i) } } else { .None }
+        origin = meant_place(words[at + 1..middle?])?
+        at = middle?
+    }
+    if onset.engine.helper.ask.words.at(words, at) != "to" || at + 1 >= to || is_done(words[at + 1].low) { return .None }
+    let goal = meant_place(words[at + 1..to])?
+    .Some(if is_google {
+        let from = if origin.is_empty() { "" } else { "&origin=${encoded(origin)}" }
+        Page { name: "Google Maps", address: "https://www.google.com/maps/dir/?api=1&destination=${encoded(goal)}$from" }
+    } else {
+        let from = if origin.is_empty() { "" } else { "&saddr=${encoded(origin)}" }
+        Page { name: "Maps", address: "https://maps.apple.com/?daddr=${encoded(goal)}$from" }
+    })
+}
+
+priv fn meant_place(words: [onset.engine.helper.ask.words.Word]) -> Option<str> {
+    let said = onset.core.strings.trim_set(onset.engine.helper.tidy(onset.engine.helper.ask.words.written(words), QUERY_CHARS), "\"“”'‘’ …").to_owned()
+    if said.is_empty() { .None } else { .Some(said) }
+}

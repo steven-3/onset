@@ -13,6 +13,8 @@ final class PillView: NSView, NSTextFieldDelegate {
         case source(String)
         /// The reminder that is meant, of several.
         case pickReminder(String)
+        /// The file that is meant, of several. `shows`: in the Finder.
+        case pickFile(UInt64, shows: Bool)
     }
     struct Control: Equatable {
         let name: String
@@ -1879,7 +1881,7 @@ private final class PillButton: NSView {
             Glyphs.draw("xmark", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
         case .more:
             Glyphs.draw("ellipsis", color: Ink.barText, at: CGPoint(x: bounds.midX, y: bounds.midY))
-        case .settings, .models, .undo, .copy, .copyAnswer, .step, .later, .stopKind, .openUpdate, .pin, .send, .thread, .option, .sendDraft, .source, .pickReminder:
+        case .settings, .models, .undo, .copy, .copyAnswer, .step, .later, .stopKind, .openUpdate, .pin, .send, .thread, .option, .sendDraft, .source, .pickReminder, .pickFile:
             // An answer to pick can be longer than the card. The field has all of it.
             draw(control.name, color: Ink.barText, breaking: .byTruncatingTail, in: bounds)
         }

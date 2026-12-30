@@ -20,6 +20,9 @@ namespace onset.ffi.mac.desk
 @derive(std.Json, Copy) priv struct Timers { sounds: bool, now: u64 }
 @derive(std.Json, Copy) priv struct Timer { id: u64, now: u64 }
 @derive(std.Json) priv struct Apps { apps: Vec<onset.engine.helper.ask.launch.App>, now: u64 }
+@derive(std.Json) priv struct Files { files: Vec<onset.engine.helper.ask.files.File>, now: u64 }
+@derive(std.Json) priv struct OpenApps { apps: Vec<onset.engine.helper.ask.running.Running>, now: u64 }
+@derive(std.Json, Copy) priv struct FileRow { id: u64, shows: bool }
 @derive(std.Json) priv struct Reminders { reminders: Vec<onset.engine.helper.ask.change.Open>, now: u64 }
 @derive(std.Json) priv struct Selection { found: onset.core.ports.Selected, now: u64 }
 @derive(std.Json, Copy) priv struct Done {}
@@ -98,6 +101,22 @@ fn carry_out(mut d: onset.engine.helper.Desk, what: str, input: [u8], to: onset.
             let order = d.pick_app(it.apps, it.now)
             d.keep_order(order, .None)
             to.say(order)
+        }
+        "pick_file" => {
+            let it: Files = onset.ffi.mac.calls.read(input)?
+            let order = d.pick_file(it.files, it.now)
+            d.keep_order(order, .None)
+            to.say(order)
+        }
+        "pick_running" => {
+            let it: OpenApps = onset.ffi.mac.calls.read(input)?
+            let order = d.pick_running(it.apps, it.now)
+            d.keep_order(order, .None)
+            to.say(order)
+        }
+        "pick_row" => {
+            let it: FileRow = onset.ffi.mac.calls.read(input)?
+            to.say(d.pick_row(it.id, it.shows))
         }
         "take_trouble" => to.say(d.take_trouble())
         "find_track" => {

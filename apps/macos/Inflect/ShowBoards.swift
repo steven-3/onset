@@ -9,6 +9,29 @@ extension HelperSample {
         return BarPicture(.alert(alert), threads: ThreadExtras(desk.threads(now: now), beside: alert, images: images))
     }
 
+    /// Says `words`, and carries out what comes of them one after the other. All of it works, but for `fails`.
+    func pullUp(_ words: String, fails: FfiTalkDone? = nil) {
+        var words: String? = words
+        while let said = words {
+            let order = order(said)
+            let done: FfiTalkDone? = switch order {
+            case .openApp: .appOpened
+            case .openFile(_, let shows): .fileWent(shows ? .shown : .opened)
+            case .openFolder: .fileWent(.opened)
+            case .handle: .handled(.done)
+            case .openPane: .paneOpened(true)
+            case .sleepDisplay: .displaySlept(true)
+            case .turn: .turned(before: FfiVolume(percent: 40, isMuted: false), now: FfiVolume(percent: 30, isMuted: false))
+            case .arrange(let to, let app, _): .arranged(.done(to: to, app: URL(filePath: app).deletingPathExtension().lastPathComponent, wide: 960, high: 1055))
+            case .remind: .reminded(id: "made")
+            default: nil
+            }
+            if let done = fails ?? done { desk.talkDone(done: done, now: now) }
+            _ = view()
+            words = desk.nextWords(now: now)
+        }
+    }
+
     /// A made-up week from a Tuesday on.
     static func week() -> AgendaItems {
         typealias Sample = AgendaSample
@@ -147,6 +170,19 @@ extension SnapshotRenderer {
             sample.say(words) { _ in done }
             return sample.shownPicture()
         }
+        func pulled(_ words: String, fails: FfiTalkDone? = nil, files: [FfiFile] = FileSample.all) -> BarPicture? {
+            let sample = HelperSample(nil)
+            sample.agenda("9:00", HelperSample.week())
+            sample.files = files
+            sample.pullUp(words, fails: fails)
+            return sample.shownPicture()
+        }
+        /// The pointer is on a part of the second row.
+        func overRow(_ bar: BarPicture?, shows: Bool) -> BarPicture? {
+            guard var face = bar?.frame.layers.last?.face else { return nil }
+            face.hover = .pickFile(1, shows: shows)
+            return BarPicture(frame: .settled(face))
+        }
         let samples = try BoardSample.all()
         func board(_ name: String, sources: [FfiSource] = []) -> BarPicture? { samples.first { $0.name == name }?.picture(sources: sources) }
         let pages = [FfiSource(host: "example.com", url: "https://example.com/a", label: "Open example.com"), FfiSource(host: "fares.example.org", url: "https://fares.example.org", label: "Open fares.example.org")]
@@ -160,7 +196,13 @@ extension SnapshotRenderer {
             sample.say("Can you put it in a horizontal format?")
             return sample.shownPicture()
         }
+        let budget = "Open the budget spreadsheet", several = pulled("Open the budget file")
         let boards: [(String, [BarPicture?])] = [
+            ("files", [several, overRow(several, shows: false), overRow(several, shows: true), pulled(budget, files: Array(FileSample.all.prefix(2)))]),
+            ("files-one", [pulled("Open my resume"), pulled("Open the last thing I downloaded", files: [FileSample.all[7]]), pulled("Open the passport file"), pulled("Open my resume", fails: .fileWent(.failed))]),
+            ("running", [pulled("What’s open?"), pulled("Quit Mail"), pulled("Quit Mail", fails: .handled(.waits)), pulled("Hide everything except Safari"), pulled("Turn on Bluetooth")]),
+            ("steps", [pulled("Open Safari and Mail side by side"), pulled("Turn the volume down, open the budget 2027 spreadsheet and remind me at 5 to call Ada"), pulled("Open Safari, Photoshop and YouTube")]),
+            ("pull-up-chat", [inChat(several), inChat(pulled("Open Safari and Mail side by side")), inChat(pulled("What’s open?"))]),
             ("board-compare", [board("flights"), board("fares", sources: pages), board("three"), board("rows")]),
             ("board-amounts", [board("bars"), board("line"), board("spending"), board("numbers")]),
             ("board-steps", [board("steps"), board("plan"), board("checklist"), board("long")]),

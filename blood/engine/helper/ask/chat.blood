@@ -105,4 +105,4 @@ pub fn onset.engine.helper.Desk.next_words(mut d: onset.engine.helper.Desk, now:
 }
 
 /// The shell carries out `order`, and says so with `talk_done`.
-pub fn onset.engine.helper.Desk.sent_out(mut d: onset.engine.helper.Desk, order: Order) { if order is .Shot { .. } | .Remind { .. } | .Unmake { .. } | .AddEvent { .. } | .RemoveEvent { .. } | .ReadSelection | .Replace { .. } | .FindReminders { .. } | .ChangeReminder { .. } | .Turn(_) | .Play(_) | .PlaySong(_) | .Arrange { .. } { d.ask.chat.is_order_out = true } }
+pub fn onset.engine.helper.Desk.sent_out(mut d: onset.engine.helper.Desk, order: Order) { if order is .Shot { .. } | .Remind { .. } | .Unmake { .. } | .AddEvent { .. } | .RemoveEvent { .. } | .ReadSelection | .Replace { .. } | .FindReminders { .. } | .ChangeReminder { .. } | .Turn(_) | .Play(_) | .PlaySong(_) | .Arrange { .. } | .FindFiles(_) | .OpenFile { .. } | .OpenFolder { .. } | .FindRunning | .Handle { .. } | .OpenPane { .. } | .SleepDisplay { d.ask.chat.is_order_out = true } }

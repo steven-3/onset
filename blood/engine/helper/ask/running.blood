@@ -1,0 +1,173 @@
+/// "Hide everything else", "minimize this", "quit Zoom", "what apps are open?": the apps that run. The shell lists them,
+/// and this decides which one is meant. An app is asked to quit as its own menu does it, so it can ask to save first.
+namespace onset.engine.helper.ask.running
+
+/// An app with windows or a place in the Dock, as macOS knows it. Onset is not among them.
+@derive(std.Json, Eq)
+pub struct Running {
+    pub name: str
+    /// Its file, without its ending.
+    pub file: str
+    pub path: str
+    pub is_in_front: bool = false
+    pub is_hidden: bool = false
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum Do {
+    Hide
+    /// The window in front of the app goes into the Dock.
+    Minimize
+    Quit
+}
+
+/// How it went.
+@derive(std.Json, Copy, Eq)
+pub enum Went {
+    Done
+    /// It was asked to quit and is still open.
+    Waits
+    /// It has no window that can go there, or does not answer.
+    Failed
+}
+
+@derive(Eq)
+enum Wish {
+    /// Empty for the one in front.
+    One { does: Do, name: str }
+    /// Empty for all but the one in front.
+    HideOthers { keeps: str }
+    List
+}
+
+/// What the shell does now, for the card after it. `name` is empty for all others.
+struct Doing { does: Do, name: str, is_others: bool = false }
+
+/// While the shell lists them.
+struct Listing { wish: Wish, words: str, service: Option<str>, earlier: onset.engine.helper.ask.Earlier, zone: onset.engine.helper.agenda.Zone }
+
+priv const IT: str = "this|it|that|this_one|this_window|the_window|that_window|my_window|the_current_window|the_front_window|this_app|the_app|that_app|the_current_app"
+priv const OTHERS: [str; 3] = [
+    "hide|clear|get_rid_of|put_away everything|all|anything else|but_this|except_this|except_this_one|other|other_apps|other_windows|the_others|the_other_apps|the_other_windows|others"
+    "hide the? others|other_apps|other_windows|rest|other_ones"
+    "show|leave only this|this_app|this_window|this_one"
+]
+/// Before the name of the one that stays.
+priv const ALL_BUT: str = "hide|clear|get_rid_of|put_away everything|all|every the? app|apps|window|windows? but|except|except_for|besides|apart_from|other_than the|my?"
+priv const LIST: [str; 6] = [
+    "what|which apps|applications|programs are open|running|on|up|open_right_now|running_right_now"
+    "what|which apps|applications|programs do_i_have|have_i_got open|running"
+    "whats|what_is open|running on my|this|the mac|computer"
+    "whats|what_is running"
+    "list|show|show_me my|the|all|all_my? open|running apps|applications|programs"
+    "whats open"
+]
+
+fn understand(text: str) -> Option<Wish> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to { return .None }
+    let words = all[range.from..range.to]
+    if onset.engine.helper.ask.words.are(words, LIST) { return .Some(.List) }
+    if onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    if onset.engine.helper.ask.words.are(words, OTHERS) { return .Some(.HideOthers { keeps: "" }) }
+    if onset.engine.helper.ask.words.follows(words, 0, ALL_BUT) is .Some(from) && from < words.len() && words.len() - from <= 4 { return .Some(.HideOthers { keeps: onset.engine.helper.ask.words.written(words[from..]) }) }
+    for (verb, does) in [("hide", Do.Hide), ("minimize|minimise", Do.Minimize), ("quit|exit|close", Do.Quit)] {
+        let .Some(from) = onset.engine.helper.ask.words.follows(words, 0, verb) else { continue }
+        if onset.engine.helper.ask.words.follows(words, from, IT) == .Some(words.len()) {
+            // "Close it" is about the card, and nobody quits an app by accident.
+            return if does is .Quit { .None } else { .Some(.One { does, name: "" }) }
+        }
+        let start = onset.engine.helper.ask.words.follows(words, from, "the|my?") ?? from
+        let to = if onset.engine.helper.ask.words.at(words, words.len() - 1) is "app" | "window" | "application" { words.len() - 1 } else { words.len() }
+        if start >= to || to - start > 4 { return .None }
+        for word in words[start..to] { if word.low is "a" | "an" | "everything" | "all" | "and" | "to" | "in" | "on" | "from" | "with" | "it" | "mac" | "macbook" | "computer" | "laptop" | "window" | "windows" | "tab" | "tabs" { return .None } }
+        return .Some(.One { does, name: onset.engine.helper.ask.words.written(words[start..to]) })
+    }
+    .None
+}
+
+/// These always run, or are the one that would do it.
+priv fn never_quits(app: Running) -> bool { app.file is "Finder" | "Onset" | "Dock" | "loginwindow" | "SystemUIServer" }
+
+/// The running ones that a name can mean, as `launch` finds an installed one.
+fn fitting(name: str, all: [Running]) -> Vec<Running> {
+    let apps = [onset.engine.helper.ask.launch.App { name: app.name.clone(), file: app.file.clone(), path: app.path.clone() } for app in all]
+    let some = onset.engine.helper.ask.launch.fitting(name, apps, false)
+    [app.clone() for app in all if some.any({ one => one.path == app.path })]
+}
+
+// On the desk
+
+fn onset.engine.helper.Desk.find_running(mut d: onset.engine.helper.Desk, wish: Wish, words: str, service: Option<str>, earlier: onset.engine.helper.ask.Earlier, zone: onset.engine.helper.agenda.Zone) -> onset.engine.helper.ask.Order {
+    d.ask.listing = .Some(Listing { wish: wish.clone(), words: words.clone(), service: service.clone(), earlier: earlier.clone(), zone: zone.clone() })
+    .FindRunning
+}
+
+/// The apps that run, after `Order.FindRunning`.
+pub fn onset.engine.helper.Desk.pick_running(mut d: onset.engine.helper.Desk, apps: [Running], now: u64) -> onset.engine.helper.ask.Order {
+    d.ask.chat.is_order_out = false
+    let order = d.of_running(apps, now)
+    d.sent_out(order)
+    d.step_order(order, now)
+}
+
+priv fn onset.engine.helper.Desk.of_running(mut d: onset.engine.helper.Desk, apps: [Running], now: u64) -> onset.engine.helper.ask.Order {
+    let .Some(it) = d.ask.listing.take() else { return .Nothing }
+    match it.wish {
+        .List => {
+            let rows = [onset.engine.helper.Row { when: if app.is_in_front { onset.core.copy.APP_IN_FRONT } else if app.is_hidden { onset.core.copy.APP_IS_HIDDEN } else { "" }, title: onset.engine.helper.tidy(app.name, 60) } for app in apps]
+            let title = if rows.is_empty() { onset.core.copy.APPS_NONE_OPEN } else { onset.core.copy.apps_open(rows.len()) }
+            d.ask.show(onset.engine.helper.Alert { rows: onset.engine.helper.ask.at_most(rows, onset.engine.helper.ask.ROWS_AHEAD), ..onset.engine.helper.ask.card(.App, title, "") }, now)
+            .Nothing
+        }
+        .HideOthers { keeps } => {
+            let kept = if keeps.is_empty() { [app.clone() for app in apps if app.is_in_front] } else { fitting(keeps, apps) }
+            if !keeps.is_empty() && kept.is_empty() {
+                d.ask.show(onset.engine.helper.ask.card(.Hint, onset.core.copy.window_not_open(onset.engine.helper.tidy(keeps, onset.engine.helper.ask.NAME_CHARS)), ""), now)
+                return .Nothing
+            }
+            let paths = [app.path.clone() for app in apps if !app.is_hidden && !kept.any({ one => one.path == app.path })]
+            if paths.is_empty() {
+                d.ask.show(onset.engine.helper.ask.card(.Hint, onset.core.copy.OTHERS_NONE, ""), now)
+                return .Nothing
+            }
+            d.ask.doing = .Some(Doing { does: .Hide, name: "", is_others: true })
+            .Handle { does: .Hide, paths }
+        }
+        .One { does, name } => {
+            let found = if name.is_empty() { [app.clone() for app in apps if app.is_in_front] } else { fitting(name, apps) }
+            if found.len() == 1 {
+                if does is .Quit && never_quits(found[0]) {
+                    d.ask.show(onset.engine.helper.ask.card(.Hint, onset.core.copy.APP_KEPT, ""), now)
+                    return .Nothing
+                }
+                d.ask.doing = .Some(Doing { does, name: onset.engine.helper.tidy(found[0].name, 60) })
+                return .Handle { does, paths: [found[0].path.clone()] }
+            }
+            // "Close the deal" and "hide the button" are questions.
+            if found.is_empty() && !onset.core.strings.starts_upper(name) && !name.is_empty() && it.service is .Some(_) { return d.ask_service(it.words, it.service, it.earlier, it.zone, now) }
+            let said = onset.engine.helper.tidy(name, onset.engine.helper.ask.NAME_CHARS)
+            let alert = if found.is_empty() {
+                onset.engine.helper.ask.card(.Hint, if name.is_empty() { onset.core.copy.WINDOW_NONE } else { onset.core.copy.window_not_open(said) }, "")
+            } else {
+                onset.engine.helper.Alert { rows: onset.engine.helper.ask.at_most([onset.engine.helper.Row { when: "", title: app.name.clone() } for app in found], onset.engine.helper.ask.ROWS), ..onset.engine.helper.ask.card(.Hint, onset.core.copy.apps_several(said), "") }
+            }
+            d.ask.show(alert, now)
+            .Nothing
+        }
+    }
+}
+
+/// The card after `Order.Handle`.
+fn handled(it: Doing, how: Went) -> onset.engine.helper.Alert {
+    match how {
+        .Failed => onset.engine.helper.ask.card(.Failed, onset.core.copy.app_failed(it.name), "")
+        .Waits => onset.engine.helper.ask.card(.Hint, onset.core.copy.app_asked(it.name), onset.core.copy.APP_ASKED_ABOUT)
+        .Done => onset.engine.helper.ask.card(.Finished, match it.does {
+            .Hide => if it.is_others { onset.core.copy.OTHERS_HIDDEN } else { onset.core.copy.app_hidden(it.name) }
+            .Minimize => onset.core.copy.WINDOW_MINIMIZED
+            .Quit => onset.core.copy.app_quit(it.name)
+        }, "")
+    }
+}

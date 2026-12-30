@@ -1,0 +1,426 @@
+/// Several things at once: "open Slack and Notes side by side", "pull up my calendar and play some music". The sentence is
+/// taken apart only where the rules know each part, and a service may write several lines (`act.read_all`). Each part
+/// then goes through `Desk.hear` as if it had been said alone, one after the other, and one card tells how all of them went.
+namespace onset.engine.helper.ask.steps
+
+const MOST: u64 = 4
+priv const MOST_CUTS: u64 = 8
+priv const MOST_WORDS: u64 = 48
+priv const ROW_CHARS: u64 = 90
+
+/// One of the things that were said.
+@derive(Eq)
+struct Part {
+    /// As a sentence of its own.
+    words: str
+    /// Only the installed apps tell whether there is one of this name.
+    app: Option<onset.engine.helper.ask.launch.Wish> = .None
+    /// Where the window of this app goes.
+    to: Option<onset.engine.helper.ask.arrange.Spot> = .None
+}
+
+@derive(Eq)
+struct Plan { parts: Vec<Part>, is_side_by_side: bool = false }
+
+/// While the shell lists the apps. `how`: a service wrote the lines, see `ask.Forced`.
+struct Planning { plan: Plan, refused: Vec<str> = [], words: str, service: Option<str>, earlier: onset.engine.helper.ask.Earlier, zone: onset.engine.helper.agenda.Zone, how: Option<onset.engine.helper.ask.Forced> = .None }
+
+enum Step {
+    Say(str)
+    App { path: str, name: str }
+    Page { address: str, name: str }
+    Place { path: str, to: onset.engine.helper.ask.arrange.Spot }
+    /// It cannot be done, for this reason, and has its row where it was said.
+    Not(str)
+}
+
+struct Several {
+    left: Vec<Step>
+    /// What the shell does now.
+    current: Option<Step> = .None
+    rows: Vec<onset.engine.helper.Row> = []
+    done: u64 = 0
+    how: Option<onset.engine.helper.ask.Forced> = .None
+}
+
+// What was said
+
+priv enum Known { App(onset.engine.helper.ask.launch.Wish), Other }
+
+/// Whether these words are one thing that can be done beside others. Lists, answers and pictures need a card of their own.
+priv fn known(text: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Known> {
+    if onset.engine.helper.ask.hand_over.for_grok_bot(text) is .Some(_) || onset.engine.helper.ask.hand_over.for_another(text) is .Some(_) { return .None }
+    match onset.engine.helper.ask.wish_of(text) {
+        .Question => ()
+        .Remind { title, when } => return if when.is_clear() && !title.is_empty() { .Some(.Other) } else { .None }
+        _ => return .None
+    }
+    if onset.engine.helper.ask.facts.understand(text) is .Some(_) { return .None }
+    if onset.engine.helper.ask.mac.understand(text) is .Some(it) { return if it is .Turn(_) | .Play(_) { .Some(.Other) } else { .None } }
+    if onset.engine.helper.ask.arrange.understand(text) is .Some(_) || onset.engine.helper.ask.arrange.of_an_app(text) is .Some(_) || onset.engine.helper.ask.song.understand(text, false) is .Some(_) { return .Some(.Other) }
+    if onset.engine.helper.ask.timer.understand(text) is .Some(it) { return if it is .Set { .. } { .Some(.Other) } else { .None } }
+    if onset.engine.helper.ask.event.understand(text) is .Some(it) { return if it is .Add(event) && !event.title.is_empty() && event.when.is_clear() { .Some(.Other) } else { .None } }
+    if onset.engine.helper.ask.last_shot.is_meant(text) { return .None }
+    if onset.engine.helper.ask.running.understand(text) is .Some(it) { return if it is .List { .None } else { .Some(.Other) } }
+    if onset.engine.helper.ask.panes.understand(text) is .Some(_) || onset.engine.helper.ask.files.understand(text, zone, now) is .Some(_) || onset.engine.helper.ask.sites.understand(text) is .Some(_) { return .Some(.Other) }
+    match onset.engine.helper.ask.launch.understand(text) {
+        .Some(.Page { .. }) => .Some(.Other)
+        .Some(.App { name, is_sure, is_whole }) => .Some(.App(.App { name, is_sure, is_whole }))
+        .None => .None
+    }
+}
+
+priv const BESIDE: str = "all? side_by_side|side-by-side|next_to_each_other|beside_each_other|right_next_to_each_other on_the_screen|on_my_screen?"
+priv const SIDE: str = "on|to|in the left|right side|half|hand_side? of_the_screen|of_my_screen?"
+
+/// The parts, when there are several and the rules know them all.
+fn plan(text: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Plan> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to || range.to > MOST_WORDS || onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    let from = range.from
+    let to = range.to
+    // "Set me up for work: open Slack and Notes"
+    for i in from..std.num.min(to, from + 7) {
+        if onset.core.strings.ends_with_any(all[i].written, ":") && all[from].low is "set" | "get" | "prepare" | "start" | "work" | "for" | "time" | "morning" | "my" {
+            from = i + 1
+            break
+        }
+    }
+    let is_side_by_side = false
+    for i in from + 1..to {
+        if onset.engine.helper.ask.words.follows(all, i, BESIDE) is .Some(end) && end >= to {
+            is_side_by_side = true
+            to = i
+            break
+        }
+    }
+    if from >= to { return .None }
+    let first = from
+    // "Put Slack next to Notes"
+    if onset.engine.helper.ask.words.follows(all, from, "put|place|arrange|tile|show|show_me|have|move") is .Some(start) {
+        let middle: Option<(u64, u64)> = for i in start + 1..to { if onset.engine.helper.ask.words.follows(all, i, "right? next_to|beside") is .Some(next) && next < to { break .Some((i, next)) } } else { .None }
+        if middle is .Some((end, next)) {
+            is_side_by_side = true
+            let two = "open ${onset.engine.helper.ask.words.written(all[start..end])} and ${onset.engine.helper.ask.words.written(all[next..to])}"
+            return taken(two, true, zone, now)
+        }
+        if is_side_by_side { first = start }
+    }
+    let said = onset.engine.helper.ask.words.written(all[first..to])
+    taken(if first > from { "open $said" } else { said }, is_side_by_side, zone, now)
+}
+
+priv fn taken(text: str, is_side_by_side: bool, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Plan> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    let cuts: Vec<u64> = []
+    for i in 1..words.len() { if words[i].low is "and" | "then" | "plus" | "also" && !(words[i - 1].low is "and") || onset.core.strings.ends_with_any(words[i - 1].written, ",;.") && !(words[i].low is "and" | "then") { cuts.push(i) } }
+    if cuts.len() > MOST_CUTS { return .None }
+    // One thing alone is for the others, but for "open Slack on the left".
+    if cuts.is_empty() && !(words.len() > 2 && words[words.len() - 1].low is "left" | "right" | "side" | "half" | "screen") { return .None }
+    cuts.push(words.len())
+    let parts = split(words, 0, cuts, "", zone, now)?
+    if parts.len() > MOST || (parts.len() == 1 && parts[0].to is .None) { return .None }
+    .Some(Plan { parts, is_side_by_side })
+}
+
+/// `verb` is that of the part before: "open Slack and Notes".
+priv fn split(words: [onset.engine.helper.ask.words.Word], from: u64, cuts: [u64], verb: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Vec<Part>> {
+    for end in cuts {
+        if end <= from { continue }
+        let said = without_lead(words[from..end])
+        if said.is_empty() { continue }
+        let part = part_of(said, zone, now)
+        if part is .None && !verb.is_empty() && !is_verb(onset.engine.helper.ask.words.at(onset.engine.helper.ask.words.words_of(said), 0)) { part = part_of("$verb $said", zone, now) }
+        let .Some(one) = part else { continue }
+        if end == words.len() { return .Some([one.clone()]) }
+        let next = verb_of(one.words)
+        if split(words, end, cuts, if next.is_empty() { verb } else { next }, zone, now) is .Some(rest) {
+            let all: Vec<Part> = [one.clone()]
+            for it in rest { all.push(it.clone()) }
+            return .Some(all)
+        }
+    }
+    .None
+}
+
+/// These begin something else, and are no name of an app.
+priv fn is_verb(word: str) -> bool {
+    match word {
+        "add" | "ask" | "book" | "buy" | "call" | "change" | "check" | "click" | "copy" | "create" | "delete" | "do" | "download" | "edit" | "email" | "enter" | "fill" | "find" | "give" | "go" | "invite" | "like" | "log" | "look" | "make" | "move" | "order" | "paste" | "pause" | "pay" | "play" | "post" | "press" | "print" | "put" | "read" | "remove" | "rename" | "reply" | "run" | "save" | "say" | "scroll" | "search" | "select" | "send" | "set" | "share" | "sign" | "sort" | "star" | "stop" | "subscribe" | "summarize" | "summarise" | "take" | "tell" | "translate" | "turn" | "type" | "upload" | "use" | "watch" | "write" | "how" | "what" | "when" | "where" | "who" | "why" | "if" | "is" | "are" | "can" | "i" | "it" | "that" | "this" => true
+        _ => false
+    }
+}
+
+priv fn without_lead(words: [onset.engine.helper.ask.words.Word]) -> str {
+    let from = onset.engine.helper.ask.wish.core(words).from
+    onset.engine.helper.ask.words.written(words[std.num.min(from, words.len())..])
+}
+
+priv fn verb_of(text: str) -> str {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    if onset.engine.helper.ask.words.follows(words, 0, "open|open_up|launch|start|start_up|fire_up|pull_up|bring_up|switch_to|go_to|show_me|show") is .Some(_) { return "open" }
+    let first = onset.engine.helper.ask.words.at(words, 0)
+    if first is "hide" | "quit" | "close" | "minimize" | "minimise" { first.to_owned() } else { "" }
+}
+
+priv fn part_of(text: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Part> {
+    let words = onset.engine.helper.ask.words.words_of(text)
+    for i in 1..words.len() {
+        if onset.engine.helper.ask.words.follows(words, i, SIDE) == .Some(words.len()) {
+            let bare = onset.engine.helper.ask.words.written(words[..i])
+            if known(bare, zone, now) is .Some(.App(app)) { return .Some(Part { words: bare, app: .Some(app), to: .Some(if onset.engine.helper.ask.words.has(words[i..], "left") { .Left } else { .Right }) }) }
+        }
+    }
+    match known(text, zone, now) {
+        .Some(.App(app)) => .Some(Part { words: text.clone(), app: .Some(app) })
+        .Some(.Other) => .Some(Part { words: text.clone() })
+        .None => .None
+    }
+}
+
+/// The sentences that are done for this one, for `act`: what holds for one of them has to hold for each.
+fn sentences(text: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Vec<str> { if plan(text, zone, now) is .Some(it) { [part.words.clone() for part in it.parts] } else { [text.clone()] } }
+
+// On the desk
+
+/// Files, pages, apps that run, System Settings, and several of them. None when the words are about something else.
+fn onset.engine.helper.Desk.pull_up(mut d: onset.engine.helper.Desk, words: str, service: Option<str>, earlier: onset.engine.helper.ask.Earlier, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<onset.engine.helper.ask.Order> {
+    if !d.may_pull_up() || onset.engine.helper.ask.last_shot.is_meant(words) { return .None }
+    if onset.engine.helper.ask.running.understand(words) is .Some(it) { return .Some(d.find_running(it, words, service, earlier, zone)) }
+    if onset.engine.helper.ask.panes.understand(words) is .Some(it) {
+        d.ask.made = .None
+        return .Some(match it {
+            .SleepDisplay => .SleepDisplay
+            .Open { page, is_switch } => {
+                d.ask.switching = is_switch
+                .OpenPane { page }
+            }
+        })
+    }
+    if onset.engine.helper.ask.files.understand(words, zone, now) is .Some(it) {
+        return .Some(match it {
+            .Folder(place) => d.open_folder(place)
+            .File(wish) => d.find_file(wish, words, service, earlier, zone)
+        })
+    }
+    if onset.engine.helper.ask.sites.goes_and_looks(words) is .Some(page) {
+        d.ask.made = .None
+        return .Some(.OpenPage { address: page.address })
+    }
+    if d.ask.several is .None && plan(words, zone, now) is .Some(it) {
+        d.ask.planning = .Some(Planning { plan: it, words: words.clone(), service: service.clone(), earlier: earlier.clone(), zone: zone.clone(), how: d.ask.forced })
+        return .Some(.FindApp)
+    }
+    if onset.engine.helper.ask.sites.understand(words) is .Some(page) {
+        d.ask.made = .None
+        return .Some(.OpenPage { address: page.address })
+    }
+    .None
+}
+
+/// The lines of a service, of which `refused` may not be done.
+fn onset.engine.helper.Desk.plan_lines(mut d: onset.engine.helper.Desk, lines: [str], refused: Vec<str>, how: onset.engine.helper.ask.Forced, words: str, service: str, zone: onset.engine.helper.agenda.Zone, now: u64) {
+    let parts: Vec<Part> = []
+    let is_side_by_side = false
+    let others = refused.clone()
+    for line in lines {
+        if plan(line, zone, now) is .Some(it) {
+            for part in it.parts { parts.push(part.clone()) }
+            is_side_by_side = is_side_by_side || it.is_side_by_side
+        } else if part_of(line, zone, now) is .Some(part) {
+            parts.push(part.clone())
+        } else {
+            others.push(line.clone())
+        }
+    }
+    for i in MOST..std.num.max(parts.len(), MOST) { others.push(parts[i].words.clone()) }
+    parts.truncate(MOST)
+    d.ask.planning = .Some(Planning { plan: Plan { parts, is_side_by_side }, refused: others, words: words.clone(), service: .Some(service.clone()), earlier: onset.engine.helper.ask.Earlier {}, zone: zone.clone(), how: .Some(how) })
+}
+
+/// `pick_app` for several, whose names are now known to be apps or not.
+fn onset.engine.helper.Desk.begin_steps(mut d: onset.engine.helper.Desk, it: Planning, apps: [onset.engine.helper.ask.launch.App], now: u64) -> onset.engine.helper.ask.Order {
+    let steps: Vec<Step> = []
+    let places: Vec<Step> = []
+    let open: Vec<str> = []
+    let is_own = it.how is .None
+    // An app can be called "Black and White".
+    if is_own && onset.engine.helper.ask.launch.understand(it.words) is .Some(.App { name, is_whole, .. }) {
+        let whole = onset.engine.helper.ask.launch.fitting(name, apps, is_whole)
+        if whole.len() == 1 { return .OpenApp { path: whole[0].path.clone() } }
+    }
+    for part in it.plan.parts {
+        let .Some(.App { name, is_sure, is_whole }) = part.app else {
+            steps.push(.Say(part.words.clone()))
+            continue
+        }
+        let found = onset.engine.helper.ask.launch.fitting(name, apps, is_whole)
+        let said = onset.engine.helper.tidy(name, onset.engine.helper.ask.NAME_CHARS)
+        if found.len() == 1 {
+            let path = found[0].path.clone()
+            steps.push(.App { path: path.clone(), name: onset.engine.helper.tidy(found[0].name, ROW_CHARS) })
+            if part.to is .Some(to) { places.push(.Place { path: path.clone(), to }) }
+            open.push(path)
+        } else if onset.engine.helper.ask.sites.of_name(name) is .Some(page) && found.is_empty() {
+            steps.push(.Page { address: page.address, name: page.name })
+        } else if found.len() > 1 {
+            steps.push(.Not(onset.core.copy.apps_several(said)))
+        } else if onset.engine.helper.ask.files.unnamed(part.words) is .Some(_) {
+            steps.push(.Say(part.words.clone()))
+        } else if is_sure || !is_own {
+            steps.push(.Not(onset.core.copy.app_none(said)))
+        } else {
+            // Nothing was done yet, and the words may mean something else as a whole.
+            if onset.engine.helper.ask.sites.understand(it.words) is .Some(page) { return .OpenPage { address: page.address } }
+            return d.ask_service(it.words, it.service, it.earlier, it.zone, now)
+        }
+    }
+    if it.plan.is_side_by_side && places.is_empty() {
+        if open.len() == 2 {
+            places.push(.Place { path: open[0].clone(), to: .Left })
+            places.push(.Place { path: open[1].clone(), to: .Right })
+        } else {
+            steps.push(.Not(onset.core.copy.STEP_TWO.clone()))
+        }
+    }
+    for place in places { steps.push(place.clone()) }
+    for line in it.refused { steps.push(.Not("$line. ${onset.core.copy.STEP_ALONE}")) }
+    d.ask.made = .None
+    d.ask.several = .Some(Several { left: steps, how: it.how })
+    d.go_to_next_step(now)
+    .Nothing
+}
+
+priv fn row(when: str, title: str) -> onset.engine.helper.Row { onset.engine.helper.Row { when: when.clone(), title: onset.engine.helper.tidy(title, ROW_CHARS) } }
+
+/// The next one begins with `next_words`. After the last one the card tells how all went.
+priv fn onset.engine.helper.Desk.go_to_next_step(mut d: onset.engine.helper.Desk, now: u64) {
+    let .Some(it) = d.ask.several.take() else { return }
+    if !it.left.is_empty() {
+        d.ask.several = .Some(it)
+        d.ask.next = .Some(onset.engine.helper.ask.Next { words: "", how: .Step })
+        d.ask.wait_for_steps()
+        return
+    }
+    let all = it.rows.len()
+    let title = if it.done == all { onset.core.copy.STEPS_DONE } else if it.done == 0 { onset.core.copy.STEPS_NONE } else { onset.core.copy.steps_some(it.done, all) }
+    d.ask.show(onset.engine.helper.Alert { rows: it.rows, ..onset.engine.helper.ask.card(if it.done == all { .Finished } else if it.done == 0 { .Failed } else { .Hint }, title, "") }, now)
+}
+
+/// The user said `words` to Onset, or it is the turn of the next step.
+pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: str, choice: onset.core.settings.HelperSettings, service: Option<str>, zone: onset.engine.helper.agenda.Zone, now: u64) -> onset.engine.helper.ask.Order {
+    let goes_on = d.ask.is_due && d.ask.forced is .Some(.Step) | .Some(.Song)
+    let lines = d.ask.lines.take()
+    if goes_on && lines is .Some(it) {
+        let (some, refused) = it.sorted(zone, now)
+        // As for a line alone: the service hears that it cannot be done, and answers in words.
+        if some.is_empty() {
+            d.ask.forced = .Some(it.how)
+            return d.hear(it.all[0], choice, service, zone, now)
+        }
+        d.plan_lines(some, refused, it.how, it.words, it.service, zone, now)
+    }
+    if !goes_on || (d.ask.several is .None && d.ask.planning is .None) {
+        d.ask.several = .None
+        d.ask.planning = .None
+        return d.hear(words, choice, service, zone, now)
+    }
+    if d.ask.planning is .Some(_) {
+        d.ask.is_due = false
+        return .FindApp
+    }
+    let .Some(it) = d.ask.several.take() else { return .Nothing }
+    // The song of this step has its link now.
+    if d.ask.forced is .Some(.Song) {
+        let order = d.hear(words, choice, service, zone, now)
+        d.ask.several = .Some(it)
+        return order
+    }
+    d.ask.is_due = false
+    let step = try { it.left.remove(0)? } catch { std.NotFound { .. } => return .Nothing }
+    it.current = .Some(step.clone())
+    let order: onset.engine.helper.ask.Order = match step {
+        .App { path, .. } => .OpenApp { path }
+        .Page { address, .. } => .OpenPage { address }
+        .Place { path, to } => .Arrange { to, app: path, waits: true }
+        .Not(why) => {
+            d.ask.show(onset.engine.helper.ask.card(.Hint, why, ""), now)
+            .Nothing
+        }
+        .Say(said) => {
+            d.ask.forced = it.how
+            d.ask.is_due = it.how is .Some(_)
+            // `hear` ends what was before, and this goes on. It also has to see that no more is to be taken apart.
+            let order = d.hear(said, choice, service, zone, now)
+            d.ask.next = .None
+            order
+        }
+    }
+    d.ask.several = .Some(it)
+    d.step_order(order, now)
+}
+
+/// What an order says about the step under way: that it is over, that it cannot be one, or nothing yet.
+fn onset.engine.helper.Desk.step_order(mut d: onset.engine.helper.Desk, order: onset.engine.helper.ask.Order, now: u64) -> onset.engine.helper.ask.Order {
+    if !(d.ask.several is .Some(it) && it.current is .Some(_)) { return order.clone() }
+    match order {
+        .Nothing => d.end_step(now)
+        // The browser says nothing about it.
+        .OpenPage { .. } => {
+            d.ask.card = .None
+            d.end_step(now)
+        }
+        .Ask { .. } | .Look { .. } | .ReadSelection | .Shot { .. } | .HandOver { .. } | .Open { .. } => {
+            d.ask.give_up_question(onset.core.copy.STEP_ALONE)
+            d.end_step(now)
+            return .Nothing
+        }
+        _ => ()
+    }
+    order.clone()
+}
+
+/// The step under way is over, and its card says how it went. Without a card it went well.
+priv fn onset.engine.helper.Desk.end_step(mut d: onset.engine.helper.Desk, now: u64) {
+    let .Some(it) = d.ask.several.take() else { return }
+    let .Some(step) = it.current.take() else {
+        d.ask.several = .Some(it)
+        return
+    }
+    d.ask.unfinished = .None
+    let shown = d.ask.take_alert()
+    let is_done = !(shown is .Some(alert) && alert.mark is .Hint | .Failed | .Off)
+    if is_done { it.done += 1 }
+    let one = if shown is .Some(alert) && !is_done {
+        let what: str = if step is .Say(words) && alert.title == onset.core.copy.CHANGE_WHICH { "$words. ${alert.title}" } else { alert.title }
+        row(onset.core.copy.STEP_NOT_DONE, what)
+    } else {
+        match step {
+            .App { name, .. } | .Page { name, .. } => row(onset.core.copy.STEP_OPENED, name)
+            .Place { path, to } => row(if to is .Left { onset.core.copy.STEP_LEFT } else { onset.core.copy.STEP_RIGHT }, if shown is .Some(alert) { app_of(alert.line) } else { path })
+            .Not(why) => row(onset.core.copy.STEP_NOT_DONE, why)
+            .Say(words) => row(onset.core.copy.STEP_DONE, if shown is .Some(alert) { told(alert) } else { words })
+        }
+    }
+    it.rows.push(one)
+    d.ask.several = .Some(it)
+    d.go_to_next_step(now)
+}
+
+/// "Slack · 960 × 1080"
+priv fn app_of(line: str) -> str { if std.text.find_sub_in(line, 0, line.len(), " · ") is .Some(at) { line[..at].clone() } else { line.clone() } }
+
+/// The card in one line: "Call the bank, tomorrow 9:00", "Playing · Looking Back".
+priv fn told(alert: onset.engine.helper.Alert) -> str {
+    if !alert.what.is_empty() { return "${alert.title} ${alert.what}" }
+    if alert.mark is .Finished && !alert.line.is_empty() { "${alert.title} · ${alert.line}" } else { alert.title.clone() }
+}
+
+/// How an order went.
+pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done: onset.engine.helper.ask.Done, now: u64) {
+    let is_step = d.ask.several is .Some(it) && it.current is .Some(_) && !(done is .Answered { .. } | .NotAnswered { .. } | .Looked { .. })
+    if is_step { d.ask.card = .None }
+    d.order_done(done, now)
+    if is_step { d.end_step(now) }
+}

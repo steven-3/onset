@@ -1,0 +1,692 @@
+/// "Pull up my resume", "find the PDF I downloaded yesterday", "show my Downloads": a file or a folder of the user, by
+/// its name, its kind and when it came. The shell asks Spotlight, and this decides which one is meant.
+///
+/// Words alone never start a program: only the kinds in `opens` open, and everything else is shown in the Finder. The names of files are on
+/// the card and nowhere else, see `Ask.remember`.
+namespace onset.engine.helper.ask.files
+
+const DAY: u64 = 24 * 60 * 60 * 1000
+const ROWS: u64 = 5
+priv const NAME_CHARS: u64 = 80
+priv const LONGEST_NAME: u64 = 8
+
+@derive(std.Json, Copy, Eq)
+pub enum Place { Anywhere, Home, Downloads, Documents, Desktop, Pictures, Movies, Music, ICloud, Applications }
+
+/// Which time of a file is meant.
+@derive(std.Json, Copy, Eq)
+pub enum By { Added, Changed, Used }
+
+/// What the shell looks for, in the folders of the user alone.
+@derive(std.Json, Eq)
+pub struct Search {
+    /// The name has one of each of these in it, whatever the case and the accents.
+    pub names: Vec<Vec<str>> = []
+    /// How the name ends, one of them. Empty for every kind.
+    pub endings: Vec<str> = []
+    pub only_folders: bool = false
+    pub place: Place = .Anywhere
+    pub by: By = .Used
+    pub from: u64 = 0
+    pub until: u64 = onset.engine.helper.ask.recall.FOREVER
+}
+
+/// As Spotlight knows it. The file itself is not looked at.
+@derive(std.Json, Eq)
+pub struct File {
+    pub path: str
+    /// Its type and all that this is a kind of, such as `com.adobe.pdf` and `public.data`.
+    pub types: Vec<str> = []
+    pub added: Option<u64> = .None
+    pub changed: Option<u64> = .None
+    pub used: Option<u64> = .None
+    /// How often it was opened.
+    pub uses: u64 = 0
+    /// It came from the web, wherever it is now.
+    pub is_download: bool = false
+}
+
+/// How opening it went.
+@derive(std.Json, Copy, Eq)
+pub enum Went { Opened, Shown, Failed }
+
+@derive(Eq)
+struct Wish {
+    search: Search
+    /// In small letters, without filler.
+    wanted: Vec<str> = []
+    /// As it was said, for a card.
+    name: str = ""
+    /// "The last thing I downloaded"
+    is_latest: bool = false
+    is_download: bool = false
+    /// The words can mean nothing but a file. Others are a question where none fits.
+    is_sure: bool = false
+    /// "Where is …" and "… in the Finder"
+    is_shown: bool = false
+}
+
+@derive(Eq)
+enum Meant {
+    Folder(Place)
+    File(Wish)
+}
+
+/// One that fits.
+@derive(Eq)
+struct Found {
+    path: str
+    name: str
+    folder: str
+    at: Option<u64>
+    /// It is shown in the Finder, whatever the user says.
+    is_kept: bool
+    /// How well the name fits. The best is 4.
+    fit: u64
+}
+
+/// While the shell looks. `app` is what the words were before nobody had an app of this name.
+struct Seeking { wish: Wish, words: str, service: Option<str>, earlier: onset.engine.helper.ask.Earlier, zone: onset.engine.helper.agenda.Zone }
+
+/// Several, of which the user clicks or names one.
+struct Choice { found: Vec<Found>, is_shown: bool, zone: onset.engine.helper.agenda.Zone }
+
+/// What the shell opens now, for the card after it.
+struct Opening { path: str, name: str, folder: str, is_folder: bool = false, is_kept: bool = false }
+
+// What was said
+
+priv const FETCH: str = "open|open_up|pull_up|bring_up|find|find_me|show|show_me|get|get_me|give_me|look_for|search_for|look_up|take_me_to|go_to|bring_me"
+priv const WHERE: str = "where_is|wheres|where_did_i_put|where_did_i_save|where_are"
+priv const ON_MAC: str = "on my|this|the mac|macbook|computer|laptop|machine"
+priv const IN_FINDER: str = "in the? finder"
+priv const FOLDERS: [str; 9] = [
+    "downloads|download"
+    "documents"
+    "desktop"
+    "pictures"
+    "movies"
+    "music"
+    "home"
+    "icloud|icloud_drive"
+    "applications"
+]
+priv const WHO: str = "that|which? i|ive|i_have|we|weve just|last|recently|only_just?"
+priv const DOWNLOADED: str = "downloaded|got_from_the_web|got_from_the_internet|got_online"
+priv const SAVED: str = "saved|added|got|received|scanned|exported"
+priv const CHANGED: str = "made|created|edited|changed|wrote|worked_on|was_working_on|was_editing|updated|have_been_working_on"
+priv const USED: str = "opened|had_open|used|looked_at|was_looking_at|read|was_reading|viewed"
+priv const LATEST: str = "very? last|latest|newest|most_recent"
+priv const GENERIC: str = "thing|things|file|files|one|ones|item|items|stuff|download|downloads|attachment|attachments"
+
+priv fn place_of(at: u64) -> Place {
+    match at {
+        0 => .Downloads
+        1 => .Documents
+        2 => .Desktop
+        3 => .Pictures
+        4 => .Movies
+        5 => .Music
+        6 => .Home
+        7 => .ICloud
+        _ => .Applications
+    }
+}
+
+/// `alone`: enough by itself, as in "open the PDF". A picture or a document needs more, because people ask for those of
+/// the world too.
+priv struct Kind { names: str, endings: str, alone: bool = false, is_folder: bool = false, is_common: bool = false }
+
+priv const KINDS: [Kind; 12] = [
+    Kind { names: "pdf|pdfs|pdf_file|pdf_files|pdf_document|p.d.f", endings: "pdf", alone: true }
+    Kind { names: "spreadsheet|spreadsheets|spread_sheet|excel_file|excel_sheet|excel_spreadsheet|excel_files|numbers_file|numbers_spreadsheet|csv|csv_file|workbook", endings: "xlsx|xls|numbers|csv|tsv|ods|xlsm", alone: true }
+    Kind { names: "presentation|presentations|powerpoint|power_point|powerpoint_file|powerpoint_presentation|slide_deck|slides|deck|keynote_file|keynote_presentation", endings: "pptx|ppt|key|odp|pdf", alone: true }
+    Kind { names: "word_document|word_documents|word_file|word_files|word_doc|word_docs|pages_document|pages_file", endings: "docx|doc|pages|rtf|odt", alone: true }
+    Kind { names: "text_file|text_files|markdown_file", endings: "txt|md|rtf", alone: true }
+    Kind { names: "zip|zip_file|zip_files", endings: "zip|tar|gz|rar|7z", alone: true }
+    Kind { names: "folder|folders|directory", endings: "", is_folder: true }
+    Kind { names: "document|documents|doc|docs|paper|papers", endings: "pdf|docx|doc|pages|rtf|odt|txt|md", is_common: true }
+    Kind { names: "screenshot|screenshots|screen_shot|screen_shots", endings: "png|jpg|jpeg|heic|tiff", is_common: true }
+    Kind { names: "picture|pictures|photo|photos|image|images|picture_file|image_file", endings: "png|jpg|jpeg|heic|heif|gif|tiff|tif|webp|bmp|svg|psd", is_common: true }
+    Kind { names: "video|videos|movie|movies|video_file|recording|screen_recording|clip", endings: "mov|mp4|m4v|avi|mkv|webm|m4a", is_common: true }
+    Kind { names: "audio_file|audio_recording|voice_memo|mp3|sound_file", endings: "mp3|m4a|wav|aiff|aif|flac|aac", is_common: true }
+]
+
+/// What stands in the name of no file that is meant, but in many questions.
+priv fn is_no_name(word: str) -> bool {
+    match word {
+        "a" | "an" | "any" | "some" | "every" | "all" | "another" | "new" | "to" | "how" | "what" | "why" | "when" | "if" | "is" | "are" | "can" | "that" | "which" | "who" | "it" | "this" | "you" | "me" | "i" | "best" | "good" | "app" | "apps" |
+            "website" | "site" | "page" | "tab" | "window" | "thread" | "chat" | "session" | "conversation" | "email" | "emails" | "message" | "messages" => true
+        _ => false
+    }
+}
+
+/// These are no files, whatever stands beside them. Only for words without a kind of file.
+priv fn is_no_file(word: str) -> bool {
+    match word {
+        "account" | "accounts" | "door" | "doors" | "window" | "windows" | "eyes" | "mind" | "heart" | "mouth" | "gate" | "settings" | "preferences" | "schedule" | "agenda" | "week" | "day" | "weekend" | "month" | "tasks" | "todos" | "list" | "agents" | "stats" |
+            "weather" | "news" | "camera" | "microphone" | "screen" | "map" | "maps" | "song" | "playlist" | "music" | "timer" | "timers" | "garage" | "house" | "box" | "bottle" | "fridge" | "business" | "relationship" | "history" | "dictations" | "volume" |
+            "browser" | "internet" | "computer" | "mac" | "app" | "store" | "keyboard" | "menu" | "bill_payments" | "inbox" | "feed" | "wallet" | "location" | "mode" | "file" | "files" | "folder" | "folders" | "document" | "documents" | "thing" | "things" | "one" => true
+        _ => false
+    }
+}
+
+priv struct Cut { search: Search = Search {}, is_latest: bool = false, is_download: bool = false, is_shown: bool = false, has_time: bool = false, says_who: bool = false }
+
+/// A file or a folder, by a word that says so.
+fn understand(text: str, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<Meant> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to || range.to - range.from > 24 { return .None }
+    let words = all[range.from..range.to]
+    let asks_where = onset.engine.helper.ask.words.follows(words, 0, WHERE)
+    if asks_where is .None && onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    let from = asks_where ?? onset.engine.helper.ask.words.follows(words, 0, FETCH)?
+    if folder(words, from) is .Some(place) { return .Some(.Folder(place)) }
+    let to = words.len()
+    let cut = Cut { is_shown: asks_where is .Some(_) }
+    loop {
+        let shorter = tail(words, from, to, mut cut, zone, now) ?? to
+        if shorter >= to { break }
+        to = shorter
+    }
+    if from >= to { return .None }
+    // "A PDF" is any, and "PDFs" are those of the world.
+    let article = onset.engine.helper.ask.words.follows(words, from, "all? my|our|the|that|those|this")
+    let start = article ?? from
+    if onset.engine.helper.ask.words.follows(words, start, LATEST) is .Some(next) {
+        cut.is_latest = true
+        start = next
+    }
+    if start >= to { return .None }
+    // "The last thing I downloaded"
+    let is_generic = onset.engine.helper.ask.words.follows(words, start, GENERIC) == .Some(to)
+    if is_generic {
+        if cut.is_latest && onset.engine.helper.ask.words.at(words, start) is "download" | "downloads" {
+            cut.search.place = .Downloads
+            cut.search.by = .Added
+        }
+        if !cut.says_who && !cut.has_time && cut.search.place is .Anywhere { return .None }
+        return .Some(.File(Wish { search: cut.search, is_latest: cut.is_latest, is_download: cut.is_download, is_sure: true, is_shown: cut.is_shown }))
+    }
+    let kinds = KINDS
+    for kind in kinds {
+        // "The budget spreadsheet"
+        for at in start..to {
+            if onset.engine.helper.ask.words.follows(words, at, kind.names) != .Some(to) { continue }
+            let is_bare = at == start
+            let has_more = cut.says_who || cut.has_time || cut.is_shown || !(cut.search.place is .Anywhere)
+            if article is .None && !cut.is_latest && (is_bare || kind.is_common) && !has_more { return .None }
+            if is_bare && !kind.alone && !has_more && !(cut.is_latest && !kind.is_common) { return .None }
+            if kind.is_common && !has_more && !(kind.names.starts_with("document|") && !is_bare) { return .None }
+            return of_kind(kind, words[start..at], cut)
+        }
+        // "The spreadsheet about the budget", "the folder called Taxes"
+        if onset.engine.helper.ask.words.follows(words, start, kind.names) is .Some(after) && onset.engine.helper.ask.words.follows(words, after, "called|named|about|for|with|titled|from|on the|my|our?") is .Some(name) && name < to {
+            if article is .None || (kind.is_common && !kind.names.starts_with("document|") && !(words[after].low is "called" | "named" | "titled")) { return .None }
+            return of_kind(kind, words[name..to], cut)
+        }
+    }
+    // "The file called notes", "the budget file"
+    if onset.engine.helper.ask.words.follows(words, start, "file called|named|about|for|with|titled the|my?") is .Some(name) && name < to && article is .Some(_) { return named(words[name..to], cut, true) }
+    if to > start + 1 && words[to - 1].low is "file" | "files" && article is .Some(_) { return named(words[start..to - 1], cut, true) }
+    // "report.pdf" and "main.rs", and not "github.com"
+    if to == start + 1 && onset.engine.helper.ask.launch.address(plain(words[start].written)) is .None && ending_of(plain(words[start].written)) is .Some(_) && !onset.core.strings.any(words[start].written, { c => c == '/' || c == ':' || c == '~' || c == '@' }) && !words[start].written.contains("..") { return named(words[start..to], cut, true) }
+    if (cut.is_shown && asks_where is .None) || (cut.search.place != .Anywhere && article is .Some(_)) { return named(words[start..to], cut, true) }
+    .None
+}
+
+/// "Pull up my resume" says of no app and no site what it is. A file with this name may be meant.
+fn unnamed(text: str) -> Option<Wish> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to || onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    let words = all[range.from..range.to]
+    let from = onset.engine.helper.ask.words.follows(words, 0, "open|open_up|pull_up|bring_up")?
+    let start = onset.engine.helper.ask.words.follows(words, from, "my|our|the") ?? from
+    if start == from && words[0].low == "open" { return .None }
+    if start >= words.len() { return .None }
+    for word in words[start..] { if is_no_file(word.low) || word.low is "and" | "or" | "with" | "about" | "for" | "in" | "on" | "at" | "from" | "of" | "called" { return .None } }
+    if named(words[start..], Cut {}, false) is .Some(.File(it)) { .Some(it) } else { .None }
+}
+
+priv fn of_kind(kind: Kind, words: [onset.engine.helper.ask.words.Word], cut: Cut) -> Option<Meant> {
+    let search = cut.search.clone()
+    search.endings = parts(kind.endings)
+    search.only_folders = kind.is_folder
+    let filled = Cut { search, is_latest: cut.is_latest, is_download: cut.is_download, is_shown: cut.is_shown, has_time: cut.has_time, says_who: cut.says_who }
+    if words.is_empty() { return .Some(.File(Wish { search: filled.search, is_latest: cut.is_latest, is_download: cut.is_download, is_sure: true, is_shown: cut.is_shown })) }
+    named(words, filled, true)
+}
+
+priv fn parts(list: str) -> Vec<str> { if list.is_empty() { [] } else { [part.clone() for part in list.split("|")] } }
+
+priv fn named(words: [onset.engine.helper.ask.words.Word], cut: Cut, is_sure: bool) -> Option<Meant> {
+    if words.is_empty() || words.len() > LONGEST_NAME { return .None }
+    for i in 0..words.len() {
+        if is_no_name(words[i].low) { return .None }
+        // "The budget spreadsheet and the resume" are two, and "terms and conditions" are one.
+        if words[i].low == "and" && onset.engine.helper.ask.words.at(words, i + 1) is "the" | "my" | "open" | "show" | "play" | "then" | "hide" | "quit" { return .None }
+    }
+    let said = onset.engine.helper.ask.words.written(words)
+    let search = cut.search.clone()
+    let bare = said.clone()
+    if words.len() == 1 && ending_of(plain(words[0].written)) is .Some(ending) {
+        search.endings = [ending.clone()]
+        let whole = plain(words[0].written).to_owned()
+        bare = whole[..whole.len() - ending.len() - 1].clone()
+    }
+    let wanted: Vec<str> = []
+    for token in tokens(bare) { if !is_small(token) && !wanted.contains(token) { wanted.push(token.clone()) } }
+    if wanted.is_empty() { return .None }
+    search.names = [others(it) for it in wanted]
+    .Some(.File(Wish { search, wanted, name: onset.engine.helper.tidy(said, NAME_CHARS), is_latest: cut.is_latest, is_download: cut.is_download, is_sure, is_shown: cut.is_shown }))
+}
+
+priv fn plain(written: str) -> view str from { written } { onset.core.strings.trim_where(written, { c => !std.text.is_alphanumeric(c) }) }
+
+/// The words that a name may have for this one.
+priv fn others(word: str) -> Vec<str> { if word is "resum" | "cv" { ["resum", "résum", "cv"] } else { [word.clone()] } }
+
+/// Takes what stands at the end off, and keeps what it says. Gives where it began.
+priv fn tail(words: [onset.engine.helper.ask.words.Word], from: u64, to: u64, mut cut: Cut, zone: onset.engine.helper.agenda.Zone, now: u64) -> Option<u64> {
+    for at in from + 1..to {
+        if onset.engine.helper.ask.words.follows(words, at, ON_MAC) == .Some(to) { return .Some(at) }
+        if onset.engine.helper.ask.words.follows(words, at, IN_FINDER) == .Some(to) {
+            cut.is_shown = true
+            return .Some(at)
+        }
+        if onset.engine.helper.ask.words.follows(words, at, "in|from|on my|the?") is .Some(name) {
+            for i in 0..FOLDERS.len() {
+                if onset.engine.helper.ask.words.follows(words, name, "${FOLDERS[i]} folder?") == .Some(to) {
+                    cut.search.place = place_of(i)
+                    if cut.search.place is .Downloads { cut.search.by = .Added }
+                    return .Some(at)
+                }
+            }
+        }
+        if !cut.says_who && onset.engine.helper.ask.words.follows(words, at, WHO) is .Some(verb) {
+            for (pattern, by, is_download) in [(DOWNLOADED, By.Added, true), (SAVED, By.Added, false), (CHANGED, By.Changed, false), (USED, By.Used, false)] {
+                if onset.engine.helper.ask.words.follows(words, verb, "$pattern last|recently|just_now?") == .Some(to) {
+                    cut.search.by = by
+                    cut.is_download = is_download
+                    cut.says_who = true
+                    return .Some(at)
+                }
+            }
+        }
+        if !cut.has_time && onset.engine.helper.ask.recall.past(words, at, zone, now) is .Some(span) && span.end == to {
+            cut.search.from = span.from
+            cut.search.until = span.until
+            // "The PDF from yesterday" came or was made then.
+            if !cut.says_who { cut.search.by = .Added }
+            cut.has_time = true
+            return .Some(at)
+        }
+    }
+    .None
+}
+
+/// "My Downloads", "the documents folder". Music and movies are apps and more, so those need the word.
+priv fn folder(words: [onset.engine.helper.ask.words.Word], from: u64) -> Option<Place> {
+    let start = onset.engine.helper.ask.words.follows(words, from, "my|the|our") ?? from
+    let to = words.len()
+    if start >= to { return .None }
+    for at in start + 1..words.len() { if onset.engine.helper.ask.words.follows(words, at, IN_FINDER) == .Some(words.len()) || onset.engine.helper.ask.words.follows(words, at, ON_MAC) == .Some(words.len()) { to = at } }
+    for i in 0..FOLDERS.len() {
+        if onset.engine.helper.ask.words.follows(words, start, "${FOLDERS[i]} folder|directory") == .Some(to) { return .Some(place_of(i)) }
+        // "Show the desktop" hides windows elsewhere, and "open documents" is a wish of its own.
+        if (i == 0 || i == 7 || (i <= 2 && start > from && words[0].low != "show")) && words[start].low != "download" && onset.engine.helper.ask.words.follows(words, start, FOLDERS[i]) == .Some(to) { return .Some(place_of(i)) }
+    }
+    .None
+}
+
+// Names
+
+/// Words that people and programs put into the name of a file without a meaning for this.
+priv fn is_small(word: str) -> bool { word is "the" | "my" | "our" | "of" | "for" | "and" | "s" | "file" | "document" | "from" | "about" }
+
+/// A copy or a version of the same.
+priv fn is_version(word: str) -> bool {
+    if onset.core.strings.any(word, { c => c >= '0' && c <= '9' }) { return true }
+    word is "final" | "copy" | "new" | "draft" | "latest" | "version" | "updated" | "signed" | "scan" | "v"
+}
+
+/// "Budget_2026-final.xlsx" as "budget", "2026" and "final", each as its stem.
+fn tokens(name: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let one = ""
+    let was_small = false
+    let was_digit = false
+    for c in name.chars() {
+        let is_digit = c >= '0' && c <= '9'
+        let is_word = std.text.is_alphanumeric(c)
+        let low = ""
+        onset.core.chars.push_lowercase(mut low, c)
+        let is_capital = is_word && !is_digit && low != of_char(c)
+        // "budgetPlan" and "budget2026" are two.
+        if !one.is_empty() && (!is_word || (is_capital && was_small) || is_digit != was_digit) && !(c == '\'' || c == '’') {
+            all.push(onset.engine.helper.ask.change.stem(one))
+            one = ""
+        }
+        if is_word { one.push(unaccented(low)) }
+        was_small = is_word && !is_capital && !is_digit
+        was_digit = is_digit
+    }
+    if !one.is_empty() { all.push(onset.engine.helper.ask.change.stem(one)) }
+    all
+}
+
+priv fn of_char(c: std.text.Char) -> str {
+    let out = ""
+    out.push_char(c)
+    out
+}
+
+/// For the letters that a recognizer leaves out: "resume".
+priv fn unaccented(low: str) -> str {
+    match low {
+        "á" | "à" | "â" | "ä" | "ã" | "å" => "a"
+        "é" | "è" | "ê" | "ë" => "e"
+        "í" | "ì" | "î" | "ï" => "i"
+        "ó" | "ò" | "ô" | "ö" | "õ" => "o"
+        "ú" | "ù" | "û" | "ü" => "u"
+        "ç" => "c"
+        "ñ" => "n"
+        _ => low.clone()
+    }
+}
+
+/// Without the dot, in small letters. None for "3.5" and "v1.2".
+fn ending_of(name: str) -> Option<str> {
+    let .Some(dot) = onset.core.strings.rfind(name, { c => c == '.' }) else { return .None }
+    let ending = onset.core.chars.lowercase(name[dot + 1..])
+    if dot == 0 || ending.is_empty() || ending.len() > 16 || !std.text.is_ascii_alpha(ending.byte(0)) && ending != "7z" { return .None }
+    for i in 0..ending.len() { if !std.text.is_ascii_alnum(ending.byte(i)) { return .None } }
+    .Some(ending)
+}
+
+// What may open
+
+/// Kinds that show or play something and run nothing. A web page has scripts, a workbook with macros too, and an archive
+/// writes files, so those are not here.
+priv fn opens(ending: str) -> bool {
+    match ending {
+        "pdf" | "txt" | "md" | "rtf" | "doc" | "docx" | "pages" | "odt" | "xls" | "xlsx" | "numbers" | "csv" | "tsv" | "ods" | "ppt" | "pptx" | "key" | "odp" | "epub" | "png" | "jpg" | "jpeg" | "gif" | "heic" | "heif" | "tif" | "tiff" | "webp" | "bmp" | "psd" |
+            "mp3" | "m4a" | "wav" | "aif" | "aiff" | "flac" | "aac" | "mov" | "mp4" | "m4v" | "avi" | "mkv" | "webm" => true
+        _ => false
+    }
+}
+
+/// Whatever the name says: an alias has the name of what it leads to, which can be a program.
+priv fn is_risky(kind: str) -> bool {
+    match kind {
+        "com.apple.alias-file" | "public.symlink" | "com.apple.symlink" | "com.apple.resolvable" | "public.executable" | "public.unix-executable" | "com.apple.application" | "com.apple.application-bundle" | "com.apple.application-file" | "public.script" | "public.shell-script" |
+            "com.apple.bundle" | "com.apple.mount-point" | "public.disk-image" | "com.apple.installer-package" | "com.apple.mobileconfig" | "com.apple.terminal.settings" | "com.apple.web-internet-location" | "com.apple.internet-location" | "public.html" | "public.archive" => true
+        _ => false
+    }
+}
+
+fn is_folder(file: File) -> bool { file.types.contains("public.folder") && !file.types.contains("com.apple.package") && !file.types.contains("com.apple.bundle") && !file.types.any({ kind => is_risky(kind) }) && !is_package(last_of(file.path)) }
+
+/// Whether it may only be shown in the Finder. Also what nobody knows the type of.
+fn is_kept(file: File) -> bool {
+    if file.types.is_empty() || file.types.any({ kind => is_risky(kind) }) { return true }
+    if is_folder(file) { return false }
+    let ending = ending_of(last_of(file.path)) ?? ""
+    !opens(ending)
+}
+
+/// A folder that the Finder shows as one file.
+priv fn is_package(name: str) -> bool {
+    let ending = ending_of(name) ?? ""
+    match ending {
+        "app" | "bundle" | "framework" | "photoslibrary" | "musiclibrary" | "tvlibrary" | "plugin" | "kext" | "prefpane" | "workflow" | "pkg" | "mpkg" | "rtfd" | "pages" | "numbers" | "key" | "xcodeproj" | "xcworkspace" | "playground" | "sparsebundle" | "fcpbundle" | "logicx" | "band" | "imovielibrary" | "appex" |
+            "action" | "component" | "vst" | "vst3" | "dsym" | "lproj" => true
+        _ => false
+    }
+}
+
+priv fn last_of(path: str) -> str { if onset.core.strings.rfind(path, { c => c == '/' }) is .Some(at) { path[at + 1..].clone() } else { path.clone() } }
+
+/// Not hidden, not in Library and not inside of a package. iCloud Drive and the drives of other companies are in Library,
+/// and the Finder shows them beside the other folders.
+fn is_of_the_user(path: str) -> bool {
+    if !path.starts_with("/") || path.contains("\0") { return false }
+    let names = [name.clone() for name in path.split("/")]
+    // The first one is empty: the path begins with "/".
+    let inside = 0u64
+    for i in 1..names.len() {
+        let name = names[i].clone()
+        if name.is_empty() || name.starts_with(".") || name is "node_modules" | "DerivedData" | "__pycache__" { return false }
+        if i + 1 < names.len() && is_package(name) { return false }
+        if name == "Library" && i <= 3 {
+            if !(onset.engine.helper.ask.files.at(names, i + 1) is "Mobile Documents" | "CloudStorage") { return false }
+            inside = i
+        }
+    }
+    inside == 0 || names.len() > inside + 3
+}
+
+fn at(names: [str], i: u64) -> str { if i < names.len() { names[i].clone() } else { "" } }
+
+/// Where it is, as the Finder calls it.
+priv fn folder_of(path: str) -> str {
+    let names = [name.clone() for name in path.split("/")]
+    // "", "Users", "ada", "Resume.pdf"
+    if names.len() <= 4 && at(names, 1) == "Users" { return onset.core.copy.FOLDER_HOME.clone() }
+    if names.len() < 2 { return "" }
+    let name = names[names.len() - 2].clone()
+    if name == "com~apple~CloudDocs" { onset.core.copy.FOLDER_ICLOUD.clone() } else { onset.engine.helper.tidy(name, NAME_CHARS) }
+}
+
+// Which one
+
+priv fn newest(file: File) -> u64 { std.num.max(file.used ?? 0, std.num.max(file.changed ?? 0, file.added ?? 0)) }
+
+priv fn time_of(file: File, by: By) -> Option<u64> {
+    match by {
+        .Added => file.added
+        .Changed => file.changed
+        .Used => if file.used is .None { file.changed } else { file.used }
+    }
+}
+
+/// How well the name fits: 4 for these words alone, 3 for a version of that, 2 for all of them among others, 1 for a part
+/// of a word, and 0 for none.
+priv fn fit_of(name: str, wanted: [Vec<str>]) -> u64 {
+    if wanted.is_empty() { return 2 }
+    let has = tokens(name)
+    let used: Vec<bool> = [false for _ in has]
+    let is_part = false
+    for some in wanted {
+        let is_there = false
+        for i in 0..has.len() {
+            for one in some {
+                if has[i] == onset.engine.helper.ask.change.stem(one) {
+                    is_there = true
+                    used[i] = true
+                } else if !is_there && one.len() >= 4 && has[i].contains(one) {
+                    is_there = true
+                    is_part = true
+                    used[i] = true
+                }
+            }
+        }
+        if !is_there { return 0 }
+    }
+    if is_part { return 1 }
+    let fit: u64 = 4
+    for i in 0..has.len() { if !used[i] && !is_small(has[i]) { fit = std.num.min(fit, if is_version(has[i]) { 3 } else { 2 }) } }
+    fit
+}
+
+priv struct Ranked { found: Found, order: u64 }
+
+/// Those that fit: what was used last and most, where a name that says no more than the words counts as newer than it is.
+fn fitting(wish: Wish, all: [File]) -> Vec<Found> {
+    let some: Vec<Ranked> = []
+    for file in all {
+        if !is_of_the_user(file.path) { continue }
+        let name = last_of(file.path)
+        if wish.search.only_folders && !is_folder(file) { continue }
+        let ending = ending_of(name) ?? ""
+        if !wish.search.endings.is_empty() && !wish.search.endings.contains(ending) { continue }
+        if wish.is_download && !file.is_download && !file.path.contains("/Downloads/") { continue }
+        let time = time_of(file, wish.search.by)
+        if wish.search.from > 0 && !(time is .Some(at) && at >= wish.search.from && at < wish.search.until) { continue }
+        let stem = if ending.is_empty() || is_folder(file) { name.clone() } else { name[..name.len() - ending.len() - 1].clone() }
+        let fit = fit_of(stem, wish.search.names)
+        if fit == 0 || some.any({ it => it.found.path == file.path }) { continue }
+        let order = if wish.is_latest { time ?? 0 } else { newest(file) + std.num.min(file.uses, 30) * DAY / 2 + if fit == 4 { 180 * DAY } else if fit == 3 { 14 * DAY } else { 0 } }
+        some.push(Ranked { found: Found { path: file.path.clone(), name: onset.engine.helper.tidy(name, NAME_CHARS), folder: folder_of(file.path), at: if time is .Some(_) { time } else { file.changed }, is_kept: is_kept(file), fit }, order })
+    }
+    some.sort_by({ a, b => if !wish.is_latest && (a.found.fit == 1) != (b.found.fit == 1) { b.found.fit.cmp(a.found.fit) } else if a.order != b.order { b.order.cmp(a.order) } else { std.text.cmp(a.found.path, b.found.path) } })
+    [it.found.clone() for it in some]
+}
+
+/// The one that is clearly meant.
+fn clear(wish: Wish, found: [Found]) -> Option<Found> {
+    if found.is_empty() { return .None }
+    // Words that do not say that they are about a file need more than a part of a name.
+    if !wish.is_sure && found[0].fit < 2 { return .None }
+    if wish.is_latest || found.len() == 1 { return .Some(found[0].clone()) }
+    // The only one with just this name, also when others are newer. A version of it has to be the newest too.
+    let exact = [it.clone() for it in found if it.fit == 4]
+    if exact.len() == 1 { return .Some(exact[0].clone()) }
+    if exact.is_empty() && found[0].fit == 3 && !found[1..].any({ it => it.fit == 3 }) { .Some(found[0].clone()) } else { .None }
+}
+
+// On the desk
+
+/// Whether the shell may look for a file or open a page for these words: not when text of other people went along with
+/// what a service wants done, as a page or a message could then open something here.
+fn onset.engine.helper.Desk.may_pull_up(d: onset.engine.helper.Desk) -> bool { !(d.ask.forced is .Some(.Act { is_careful, has_others, .. }) && (is_careful || has_others)) }
+
+fn onset.engine.helper.Desk.find_file(mut d: onset.engine.helper.Desk, wish: Wish, words: str, service: Option<str>, earlier: onset.engine.helper.ask.Earlier, zone: onset.engine.helper.agenda.Zone) -> onset.engine.helper.ask.Order {
+    d.ask.seeking = .Some(Seeking { wish: wish.clone(), words: words.clone(), service: service.clone(), earlier: earlier.clone(), zone: zone.clone() })
+    .FindFiles(wish.search.clone())
+}
+
+fn onset.engine.helper.Desk.open_folder(mut d: onset.engine.helper.Desk, place: Place) -> onset.engine.helper.ask.Order {
+    d.ask.opening = .Some(Opening { path: "", name: "", folder: "", is_folder: true })
+    .OpenFolder { place }
+}
+
+/// The files of `Order.FindFiles`. Only one of these is opened.
+pub fn onset.engine.helper.Desk.pick_file(mut d: onset.engine.helper.Desk, files: [File], now: u64) -> onset.engine.helper.ask.Order {
+    d.ask.chat.is_order_out = false
+    let order = d.of_files(files, now)
+    d.sent_out(order)
+    d.step_order(order, now)
+}
+
+priv fn onset.engine.helper.Desk.of_files(mut d: onset.engine.helper.Desk, files: [File], now: u64) -> onset.engine.helper.ask.Order {
+    let .Some(it) = d.ask.seeking.take() else { return .Nothing }
+    d.ask.made = .None
+    let found = fitting(it.wish, files)
+    if clear(it.wish, found) is .Some(one) { return d.open_file(one, it.wish.is_shown) }
+    let is_there = !found.is_empty() && (it.wish.is_sure || found[0].fit >= 2)
+    if !is_there {
+        // The words may still be a question, and the names of files are no part of it.
+        if !it.wish.is_sure && it.service is .Some(_) { return d.ask_service(it.words, it.service, it.earlier, it.zone, now) }
+        let title = if it.wish.name.is_empty() { onset.core.copy.FILE_NONE } else { onset.core.copy.file_none(it.wish.name) }
+        d.ask.show(onset.engine.helper.ask.card(.Hint, title, onset.core.copy.FILE_NONE_ABOUT), now)
+        return .Nothing
+    }
+    let choice = Choice { found, is_shown: it.wish.is_shown, zone: it.zone }
+    let rows: Vec<Row> = []
+    for i in 0..std.num.min(choice.found.len(), ROWS) {
+        let one = choice.found[i].clone()
+        let day = if one.at is .Some(at) { day_of(at, choice.zone, now) } else { "" }
+        let label = one.name.clone()
+        for part in [one.folder.clone(), day.clone()] { if !part.is_empty() { label.push(", $part") } }
+        rows.push(Row { id: i, name: one.name.clone(), folder: one.folder.clone(), day: day.clone(), label, show_label: "${onset.core.copy.FILE_IN_FINDER}: ${one.name}" })
+    }
+    let more = choice.found.len() - rows.len()
+    let picture = onset.engine.helper.ask.show.Show.Files(Files { rows, note: if more > 0 { onset.core.copy.helper_more(more) } else { "" } })
+    d.ask.show_picture(onset.engine.helper.ask.card(.Hint, onset.core.copy.CHANGE_WHICH, onset.core.copy.CHANGE_WHICH_ABOUT), .Some(picture), now)
+    d.ask.wait_for_words(.WhichFile(choice), now)
+    .Nothing
+}
+
+priv fn onset.engine.helper.Desk.open_file(mut d: onset.engine.helper.Desk, one: Found, is_shown: bool) -> onset.engine.helper.ask.Order {
+    let shows = is_shown || one.is_kept
+    d.ask.opening = .Some(Opening { path: one.path.clone(), name: one.name.clone(), folder: one.folder.clone(), is_kept: one.is_kept })
+    .OpenFile { path: one.path.clone(), shows }
+}
+
+/// "The second one". None when the words mean none of them.
+fn onset.engine.helper.Desk.pick_file_by_words(mut d: onset.engine.helper.Desk, choice: Choice, words: str) -> Option<onset.engine.helper.ask.Order> {
+    let most = std.num.min(choice.found.len(), ROWS)
+    if onset.engine.helper.ask.change.place_said(words, most) is .Some(at) { return .Some(d.open_file(choice.found[at], choice.is_shown)) }
+    // "The one in Documents", "the budget from Lisbon"
+    let said = tokens(words)
+    let some: Vec<Found> = []
+    let is_about = false
+    for i in 0..most {
+        let of_it = tokens("${choice.found[i].name} ${choice.found[i].folder}")
+        let has_all = true
+        for token in said {
+            if is_small(token) || token is "one" | "in" | "on" | "at" | "with" | "that" | "open" | "show" | "me" | "please" { continue }
+            is_about = true
+            if !of_it.contains(token) { has_all = false }
+        }
+        if has_all { some.push(choice.found[i].clone()) }
+    }
+    if is_about && some.len() == 1 { .Some(d.open_file(some[0], choice.is_shown)) } else { .None }
+}
+
+/// The user clicked a row, or the sign beside it that shows it in the Finder.
+pub fn onset.engine.helper.Desk.pick_row(mut d: onset.engine.helper.Desk, id: u64, shows: bool) -> onset.engine.helper.ask.Order {
+    let .Some(before) = d.ask.unfinished.take() else { return .Nothing }
+    let .WhichFile(choice) = before.wish else { return .Nothing }
+    if id >= std.num.min(choice.found.len(), ROWS) { return .Nothing }
+    d.ask.close()
+    let order = d.open_file(choice.found[id], shows || choice.is_shown)
+    d.sent_out(order)
+    order
+}
+
+/// The card after `Order.OpenFile` and `Order.OpenFolder`. None when what opened says enough.
+fn went(it: Opening, how: Went) -> Option<onset.engine.helper.Alert> {
+    if it.is_folder { return if how is .Failed { .Some(onset.engine.helper.ask.card(.Failed, onset.core.copy.FOLDER_FAILED, "")) } else { .None } }
+    let reveal = onset.engine.helper.Step.Reveal { path: it.path.clone() }
+    .Some(match how {
+        .Opened => onset.engine.helper.Alert { what: onset.core.copy.FILE_OPENED.clone(), ..onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Finished, it.name, it.folder), onset.core.copy.FILE_IN_FINDER, reveal) }
+        .Shown => onset.engine.helper.Alert { what: onset.core.copy.FILE_SHOWN.clone(), ..onset.engine.helper.ask.card(if it.is_kept { .Hint } else { .Finished }, it.name, if it.is_kept { onset.core.copy.FILE_SHOWN_ABOUT } else { it.folder }) }
+        .Failed => onset.engine.helper.ask.with_button(onset.engine.helper.ask.card(.Failed, onset.core.copy.file_failed(it.name), it.folder), onset.core.copy.FILE_IN_FINDER, reveal)
+    })
+}
+
+/// "Today", "Yesterday", "Friday" of the last week, or "Dec 12".
+priv fn day_of(at: u64, zone: onset.engine.helper.agenda.Zone, now: u64) -> str {
+    let (day, today) = (zone.day(at), zone.day(now))
+    if day >= today { return onset.core.copy.ASK_TODAY.clone() }
+    if day == today - 1 { return onset.core.copy.ASK_YESTERDAY.clone() }
+    if day > today - 7 { return onset.engine.helper.ask.when.WEEKDAYS[onset.engine.helper.ask.when.weekday(day).to_u64()].clone() }
+    let date = onset.engine.helper.ask.when.civil(day)
+    let month = onset.engine.helper.ask.when.MONTHS[(date.month - 1).to_u64()][..3].clone()
+    if date.year == onset.engine.helper.ask.when.civil(today).year { "$month ${date.day}" } else { "$month ${date.day}, ${date.year}" }
+}
+
+// What the card shows
+
+@derive(std.Json, Eq)
+pub struct Row {
+    /// Comes back with a click.
+    pub id: u64
+    pub name: str
+    pub folder: str
+    pub day: str
+    /// For VoiceOver.
+    pub label: str
+    pub show_label: str
+}
+
+@derive(std.Json, Eq)
+pub struct Files {
+    pub rows: Vec<Row>
+    /// "3 more", or empty.
+    pub note: str
+}

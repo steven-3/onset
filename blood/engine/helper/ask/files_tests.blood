@@ -1,0 +1,187 @@
+/// Which file is meant, what may open, and what the card shows. All files are made up.
+namespace onset.engine.helper.ask.files
+
+priv const HOUR: u64 = 60 * 60 * 1000
+/// Tuesday, December 23, 2025, 10:00.
+priv const TEN: u64 = 20_445 * 24 * HOUR + 10 * HOUR
+
+priv struct Talk { desk: onset.engine.helper.Desk = onset.engine.helper.Desk.new([], []), service: Option<str> = .Some("Made-up") }
+
+priv fn Talk.say(mut t: Talk, words: str) -> onset.engine.helper.ask.Order {
+    let order = t.desk.talked(words, onset.core.settings.HelperSettings { talk: true }, t.service, onset.engine.helper.agenda.Zone { offsets: [] }, TEN)
+    t.desk.sent_out(order)
+    order
+}
+
+priv fn Talk.card(mut t: Talk) -> onset.engine.helper.Alert { t.desk.view(onset.core.settings.HelperSettings { talk: true }, onset.engine.helper.Screen { free: true, bar_free: true }, TEN).alert ?? onset.engine.helper.ask.card(.Off, "no card", "") }
+
+priv fn Talk.rows(mut t: Talk) -> Vec<Row> {
+    let _ = t.card().title.len()
+    if t.desk.threads_view(TEN).show is .Some(.Files(it)) { it.rows.clone() } else { [] }
+}
+
+priv fn file(path: str, kind: str, days_ago: u64) -> File { File { path: path.clone(), types: [kind.clone(), "public.data"], added: .Some(TEN - days_ago * DAY), changed: .Some(TEN - days_ago * DAY) } }
+
+priv fn pdf(path: str, days_ago: u64) -> File { file(path, "com.adobe.pdf", days_ago) }
+
+priv fn names(found: [Found]) -> str { std.text.join([it.name.clone() for it in found], " ") }
+
+priv fn wish(words: str) -> Wish {
+    if understand(words, onset.engine.helper.agenda.Zone { offsets: [] }, TEN) is .Some(.File(it)) { return it }
+    if unnamed(words) is .Some(it) { return it }
+    assert false
+    Wish { search: Search {} }
+}
+
+test "one file opens, and the card says which and where" {
+    let talk = Talk {}
+    let .FindFiles(search) = talk.say("Open the budget spreadsheet") else { assert false }
+    assert search.names == [["budget"]] && search.endings.contains("xlsx") && search.place is .Anywhere
+    let path = "/Users/ada/Documents/Work/Budget 2026.xlsx"
+    let order = talk.desk.pick_file([file(path, "org.openxmlformats.spreadsheetml.sheet", 3), pdf("/Users/ada/Documents/Budget.pdf", 1)], TEN)
+    assert order == onset.engine.helper.ask.Order.OpenFile { path: path.clone(), shows: false }
+    talk.desk.talk_done(.FileWent { how: .Opened }, TEN)
+    let card = talk.card()
+    assert card.title == "Budget 2026.xlsx" && card.what == onset.core.copy.FILE_OPENED && card.line == "Work" && card.step == onset.engine.helper.Step.Reveal { path: path.clone() }
+    // Only once.
+    assert talk.desk.pick_file([pdf(path, 1)], TEN) is .Nothing
+}
+
+test "what can run or change something is only shown in the Finder" {
+    let risky = [
+        ("Setup.dmg", "public.disk-image"), ("Setup.pkg", "com.apple.installer-package"), ("Setup.app", "com.apple.application-bundle"), ("Setup.command", "com.apple.terminal.shell-script"), ("Setup.sh", "public.shell-script"), ("Setup.terminal", "com.apple.terminal.settings"),
+        ("Setup.webloc", "com.apple.web-internet-location"), ("Setup.mobileconfig", "com.apple.mobileconfig"), ("Setup.py", "public.python-script"), ("Setup.js", "com.netscape.javascript-source"), ("Setup.html", "public.html"), ("Setup.zip", "public.zip-archive"), ("Setup.jar", "com.sun.java-archive"),
+        ("Setup.scpt", "com.apple.applescript.script"), ("Setup.workflow", "com.apple.automator-workflow"), ("Setup.shortcut", "com.apple.shortcuts.shortcut-file"), ("Setup.xlsm", "org.openxmlformats.spreadsheetml.sheet.macroenabled"), ("Setup", "public.unix-executable"), ("Setup.prefPane", "com.apple.systempreference.prefpane"),
+        // The name says nothing about where an alias or a link leads.
+        ("Setup.pdf", "com.apple.alias-file"), ("Setup.pdf", "public.symlink"), ("Setup.pdf", "public.unix-executable"), ("Setup.pdf.app", "com.apple.application-bundle"), ("Setup.txt", "public.shell-script"),
+    ]
+    for (name, kind) in risky {
+        let talk = Talk {}
+        let path = "/Users/ada/Downloads/$name"
+        assert talk.say("Open the last thing I downloaded") is .FindFiles(_)
+        std.test.assert_eq("$name $kind", std.json.encode(talk.desk.pick_file([file(path, kind, 0)], TEN)), std.json.encode(onset.engine.helper.ask.Order.OpenFile { path, shows: true }))
+        talk.desk.talk_done(.FileWent { how: .Shown }, TEN)
+        let card = talk.card()
+        assert card.mark is .Hint && card.what == onset.core.copy.FILE_SHOWN && card.line == onset.core.copy.FILE_SHOWN_ABOUT
+    }
+    // A kind that nobody told is one too.
+    assert is_kept(File { path: "/Users/ada/a.pdf" }) && !is_kept(pdf("/Users/ada/a.pdf", 0))
+    assert !is_kept(File { path: "/Users/ada/Taxes", types: ["public.folder", "public.directory"] }) && is_kept(File { path: "/Users/ada/Taxes.app", types: ["public.folder"] })
+}
+
+test "several that fit are rows to click, to say, or to show in the Finder" {
+    let zone = onset.engine.helper.agenda.Zone { offsets: [] }
+    let all = [pdf("/Users/ada/Documents/Lease Rome.pdf", 40), pdf("/Users/ada/Downloads/Lease Lisbon.pdf", 1), pdf("/Users/ada/Desktop/Lease Oslo.pdf", 0), pdf("/Users/ada/Old/Lease A.pdf", 400), pdf("/Users/ada/Old/Lease B.pdf", 401), pdf("/Users/ada/Old/Lease C.pdf", 402), pdf("/Users/ada/Old/Lease D.pdf", 403)]
+    let talk = Talk {}
+    assert talk.say("Open the lease PDF") is .FindFiles(_) && talk.desk.pick_file(all, TEN) is .Nothing
+    let rows = talk.rows()
+    assert talk.card().title == onset.core.copy.CHANGE_WHICH && rows.len() == 5
+    assert rows[0].name == "Lease Oslo.pdf" && rows[0].folder == "Desktop" && rows[0].day == "Today" && rows[1].day == "Yesterday" && rows[2].day == "Nov 13" && rows[3].day == "Nov 18, 2024"
+    assert talk.say("The second one") == onset.engine.helper.ask.Order.OpenFile { path: "/Users/ada/Downloads/Lease Lisbon.pdf", shows: false }
+    for (words, name) in [("the one from Rome", "Documents/Lease Rome"), ("open the last one", "Old/Lease B"), ("the one on my desktop", "Desktop/Lease Oslo")] {
+        let _ = talk.say("Open the lease PDF") == onset.engine.helper.ask.Order.Nothing
+        let _ = talk.desk.pick_file(all, TEN) == onset.engine.helper.ask.Order.Nothing
+        std.test.assert_eq(words, std.json.encode(talk.say(words)), std.json.encode(onset.engine.helper.ask.Order.OpenFile { path: "/Users/ada/$name.pdf", shows: false }))
+    }
+    // A click, and the sign beside it.
+    for shows in [false, true] {
+        let _ = talk.say("Open the lease PDF") == onset.engine.helper.ask.Order.Nothing
+        let _ = talk.desk.pick_file(all, TEN) == onset.engine.helper.ask.Order.Nothing
+        assert talk.desk.pick_row(2, shows) == onset.engine.helper.ask.Order.OpenFile { path: "/Users/ada/Documents/Lease Rome.pdf", shows }
+        assert talk.desk.pick_row(2, shows) is .Nothing
+    }
+    // More than the card shows cannot be clicked, and another question ends it.
+    let _ = talk.say("Open the lease PDF") == onset.engine.helper.ask.Order.Nothing
+    let _ = talk.desk.pick_file(all, TEN) == onset.engine.helper.ask.Order.Nothing
+    assert talk.desk.pick_row(5, false) is .Nothing
+    assert day_of(TEN - 4 * DAY, zone, TEN) == "Friday"
+}
+
+test "the newest and the most used go first, and a better name counts for more" {
+    let all = [pdf("/Users/ada/a/Old resume 2019.pdf", 0), pdf("/Users/ada/a/Resume.pdf", 90), pdf("/Users/ada/a/Resume-final.pdf", 80), pdf("/Users/ada/a/Presumed.pdf", 1), pdf("/Users/ada/a/Notes.pdf", 0)]
+    let mine = wish("pull up my resume")
+    let found = fitting(mine, all)
+    assert names(found) == "Resume.pdf Old resume 2019.pdf Resume-final.pdf Presumed.pdf"
+    assert clear(mine, found) is .Some(one) && one.name == "Resume.pdf"
+    // Versions from years ago do not push out what was used yesterday.
+    let budgets = fitting(wish("open the budget file"), [pdf("/Users/ada/a/Budget 2023.pdf", 800), pdf("/Users/ada/a/Budget 2025.pdf", 60), pdf("/Users/ada/a/Budget Lisbon trip.pdf", 1), pdf("/Users/ada/a/Budget 2027.pdf", 0)])
+    assert names(budgets) == "Budget 2027.pdf Budget Lisbon trip.pdf Budget 2025.pdf Budget 2023.pdf" && clear(wish("open the budget file"), budgets) is .None
+    // Two of the same name are a choice.
+    let twice = fitting(mine, [pdf("/Users/ada/a/Resume.pdf", 9), pdf("/Users/ada/b/Resume.pdf", 3)])
+    assert twice.len() == 2 && clear(mine, twice) is .None && twice[0].path == "/Users/ada/b/Resume.pdf"
+    for name in ["Résumé Ada.pdf", "Ada_Resume_2026.pdf", "AdaResume.pdf", "CV Ada.pdf", "ada-cv.pdf"] { std.test.assert_eq(name, names(fitting(mine, [pdf("/Users/ada/a/$name", 1)])), name) }
+    let often = File { uses: 30, ..pdf("/Users/ada/a/Plan Rome.pdf", 5) }
+    assert names(fitting(wish("open the plan PDF"), [pdf("/Users/ada/a/Plan Oslo.pdf", 1), often])) == "Plan Rome.pdf Plan Oslo.pdf"
+    // The newest is the newest, whatever it is called.
+    let last = wish("open the last PDF I downloaded")
+    let two = [File { uses: 30, ..pdf("/Users/ada/Downloads/a.pdf", 4) }, pdf("/Users/ada/Downloads/b.pdf", 2), pdf("/Users/ada/Documents/c.pdf", 0)]
+    assert clear(last, fitting(last, two)) is .Some(it) && it.name == "b.pdf"
+}
+
+test "a day and a kind leave out the rest" {
+    let mine = wish("find the PDF I downloaded yesterday")
+    let web = File { is_download: true, ..pdf("/Users/ada/Desktop/web.pdf", 1) }
+    let all = [web, pdf("/Users/ada/Downloads/yesterday.pdf", 1), pdf("/Users/ada/Downloads/today.pdf", 0), pdf("/Users/ada/Downloads/old.pdf", 2), pdf("/Users/ada/Desktop/mine.pdf", 1), file("/Users/ada/Downloads/yesterday.png", "public.png", 1)]
+    assert names(fitting(mine, all)) == "web.pdf yesterday.pdf"
+    let folder = wish("open my taxes folder")
+    assert names(fitting(folder, [pdf("/Users/ada/Taxes.pdf", 0), File { path: "/Users/ada/Taxes", types: ["public.folder"] }])) == "Taxes"
+}
+
+test "hidden files, Library and the inside of packages are never found" {
+    for bad in ["/Users/ada/.ssh/budget.txt", "/Users/ada/.budget.txt", "/Users/ada/Library/Mail/budget.txt", "/Library/budget.txt", "/Users/ada/Pictures/Photos Library.photoslibrary/budget.png", "/Users/ada/Budget.app/Contents/budget.txt", "/Users/ada/code/node_modules/budget/budget.md", "budget.txt", "", "/Users/ada/Library/Mobile Documents/budget.txt", "/Users/ada//budget.txt"] { std.test.assert_eq(bad, is_of_the_user(bad), false) }
+    for good in ["/Users/ada/budget.txt", "/Users/ada/Library/Mobile Documents/com~apple~CloudDocs/budget.txt", "/Users/ada/Library/CloudStorage/Dropbox/Work/budget.txt", "/Volumes/Disk/budget.txt"] { std.test.assert_eq(good, is_of_the_user(good), true) }
+    assert folder_of("/Users/ada/a.txt") == onset.core.copy.FOLDER_HOME && folder_of("/Users/ada/Library/Mobile Documents/com~apple~CloudDocs/a.txt") == onset.core.copy.FOLDER_ICLOUD
+}
+
+test "words that may be a question go to the service without the name of a file" {
+    let talk = Talk {}
+    assert talk.say("Pull up my resume") is .FindApp
+    assert talk.desk.pick_app([], TEN) is .FindFiles(_)
+    let .Ask { user, .. } = talk.desk.pick_file([pdf("/Users/ada/Presumed.pdf", 1)], TEN) else { assert false }
+    assert user == "Pull up my resume"
+    // Whoever says that it is a file hears that there is none.
+    for words in ["Open the budget spreadsheet", "Find the PDF I downloaded yesterday"] {
+        assert talk.say(words) is .FindFiles(_) && talk.desk.pick_file([], TEN) is .Nothing
+        assert talk.card().line == onset.core.copy.FILE_NONE_ABOUT
+    }
+    talk.service = .None
+    assert talk.say("Pull up my resume") is .FindApp && talk.desk.pick_app([], TEN) is .FindFiles(_) && talk.desk.pick_file([], TEN) is .Nothing
+    assert talk.card().title == "No file is called “resume”"
+}
+
+test "the names of files go along with no question after them" {
+    let talk = Talk {}
+    let choice = onset.core.settings.HelperSettings { talk: true }
+    let _ = talk.desk.keep_words("Open the secret PDF", choice, TEN) is .None
+    let order = talk.say("Open the secret PDF")
+    talk.desk.keep_order(order, .None)
+    let next = talk.desk.pick_file([pdf("/Users/ada/Secret wedding.pdf", 1)], TEN)
+    talk.desk.keep_order(next, .None)
+    talk.desk.talk_done(.FileWent { how: .Opened }, TEN)
+    let _ = talk.desk.kept() is .None
+    assert talk.card().title == "Secret wedding.pdf"
+    for words in ["And what about that?", "What did I just open?", "How far is the moon?"] {
+        let .Ask { system, user, .. } = talk.say(words) else { assert false }
+        for text in [system, user] { assert !text.contains("wedding") }
+    }
+}
+
+test "a folder that everybody has opens by its name" {
+    let talk = Talk {}
+    assert talk.say("Show my Downloads") == onset.engine.helper.ask.Order.OpenFolder { place: .Downloads }
+    talk.desk.talk_done(.FileWent { how: .Opened }, TEN)
+    assert talk.card().title == "no card"
+    let _ = talk.say("Show my Downloads") == onset.engine.helper.ask.Order.Nothing
+    talk.desk.talk_done(.FileWent { how: .Failed }, TEN)
+    assert talk.card().title == onset.core.copy.FOLDER_FAILED
+}
+
+test "odd names of files are no trouble" {
+    for name in ["", ".", "..", "a.", ".pdf", "提醒.pdf", "ß.ß", "\u{202e}fdp.exe", "a.b.c.d", "🦑.pdf", "…"] {
+        let _ = tokens(name).len()
+        let _ = ending_of(name) is .None
+        let _ = is_kept(file("/Users/ada/$name", "public.data", 0))
+        let _ = fitting(wish("open the budget PDF"), [pdf("/Users/ada/$name", 1)]).len()
+    }
+    assert ending_of("a.tar.gz") == .Some("gz") && ending_of("v1.2") is .None && ending_of("a.7z") == .Some("7z")
+}

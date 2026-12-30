@@ -516,6 +516,15 @@ windows = { status = "not-started", note = "the Windows app has no Blood Buddy y
 ios = { status = "not-applicable", note = "there is no shortcut to hold", checked = "" }
 
 [[features]]
+id = "buddy-pulls-up"
+group = "ui"
+title = "Blood Buddy pulls up files, folders, known sites, running apps and pages of System Settings, and does up to four things at once"
+settings = []
+mac = { status = "partial", note = ", with the Blood engine only. Files come from Spotlight by name, kind and date, in the user's own folders. One that is clearly meant opens, and several are up to five rows to click or to pick by words. What could run something is only shown in the Finder. A fixed list of sites opens with a page or a search. Apps that run are listed, hidden, minimized and asked to quit, never by force and never the Finder or Onset. What no public API switches opens its page in System Settings. Several things in one sentence are done one after the other, and one card says what was done and what was not. No name of a file or an app goes to a service. Not tried yet with the files and apps of a real person", checked = "Tests of the sentences, the ranking, the refused kinds and the steps (`blood/engine/helper/ask/files_tests.blood`, `steps_tests.blood`, `wordings.txt`). Behavior check with made-up files, apps and settings (`apps/macos/Checks/PullUpCheck.swift`)" }
+windows = { status = "not-started", note = "the Windows app has no Blood Buddy yet", checked = "" }
+ios = { status = "not-applicable", note = "there is no shortcut to hold", checked = "" }
+
+[[features]]
 id = "buddy-daily"
 group = "ui"
 title = "Blood Buddy helps through the day: rewrites the selected text, finishes, moves and repeats reminders, and gives a morning brief"

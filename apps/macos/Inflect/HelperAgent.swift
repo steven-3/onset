@@ -66,6 +66,10 @@ final class HelperAgent {
     var looking: UInt64?
     lazy var places: any PlaceSource = engine.isDemo ? PlaceSample() : MapKitPlaces()
     lazy var mac: any MacSource = engine.isDemo ? MacSample() : ThisMac()
+    lazy var files: any FileSource = engine.isDemo ? FileSample() : SpotlightFiles()
+    lazy var running: any RunningSource = engine.isDemo ? RunningSample() : RunningApps()
+    /// What was listed last. Nothing else of this Mac is opened, hidden or quit for the desk.
+    private var (installed, found, runs): (Set<String>, Set<String>, Set<String>) = ([], [], [])
     private var reading: Task<Void, Never>?
     private var readsAgain = false
     /// Which of the two are read now.
@@ -654,8 +658,20 @@ final class HelperAgent {
         case .openPage(let address):
             guard let page = URL(string: address), page.scheme == "https", page.host() != nil else { break }
             openPage(page)
-        // Only after `findApp`, which knows the list that it has to be from.
-        case .openApp: break
+        case .openApp(let path):
+            guard installed.contains(path) else { return did(.appFailed) }
+            Task { [weak self, apps] in self?.did(await apps.open(path) ? .appOpened : .appFailed) }
+        case .findFiles(let search): findFiles(search, words)
+        case .openFile(let path, let shows):
+            guard found.contains(path) else { return did(.fileWent(.failed)) }
+            Task { [weak self, files] in self?.did(.fileWent(await files.open(path, shows: shows))) }
+        case .openFolder(let folder): Task { [weak self, files] in self?.did(.fileWent(await files.open(folder))) }
+        case .findRunning: findRunning(words)
+        case .handle(let does, let paths):
+            guard !paths.isEmpty, runs.isSuperset(of: paths) else { return did(.handled(.failed)) }
+            Task { [weak self, running] in self?.did(.handled(await running.handle(does, paths))) }
+        case .openPane(let page): Task { [weak self, running] in self?.did(.paneOpened(await running.openPane(page))) }
+        case .sleepDisplay: Task { [weak self, running] in self?.did(.displaySlept(await running.sleepDisplay())) }
         case .shot(let of, let copies): shoot(of, copies: copies)
         case .remind(let title, let due, let wholeDay, let repeats): remind(title, due: due, wholeDay: wholeDay, repeats: repeats)
         case .findReminders(let asks): findReminders(asks: asks, words)
@@ -669,7 +685,7 @@ final class HelperAgent {
             }
         case .play(let play): Task { [weak self, mac] in self?.did(.played(await mac.play(play))) }
         case .playSong(let song): playSong(song, words)
-        case .arrange(let to, let app): Task { [weak self, mac] in self?.did(.arranged(await mac.arrange(to, of: app))) }
+        case .arrange(let to, let app, let waits): Task { [weak self, mac] in self?.did(.arranged(await mac.arrange(to, of: app, waits: waits))) }
         case .look(let id, let of): look(id, of: of)
         case .readSelection: readSelection(words)
         // Only a click gives it, see `replaceSelection`.
@@ -797,11 +813,24 @@ final class HelperAgent {
         Task { [weak self, apps] in
             let all = await apps.installed()
             guard let self else { return }
-            let order = desk.pickApp(apps: all, now: Self.now)
-            guard case .openApp(let path) = order else { return carry(out: order, words: words) }
-            guard all.contains(where: { $0.path == path }) else { return }
-            if await !apps.open(path) { did(.appFailed) }
+            installed = Set(all.map(\.path))
+            carry(out: desk.pickApp(apps: all, now: Self.now), words: words)
         }
+    }
+
+    private func findFiles(_ search: FfiFileSearch, _ words: String) {
+        Task { [weak self, files] in
+            let all = await files.find(search)
+            guard let self else { return }
+            found = Set(all.map(\.path))
+            carry(out: desk.pickFile(files: all, now: Self.now), words: words)
+        }
+    }
+
+    private func findRunning(_ words: String) {
+        let all = running.all()
+        runs = Set(all.map(\.path))
+        carry(out: desk.pickRunning(apps: all, now: Self.now), words: words)
     }
 
     /// Asks macOS for nothing: the calendar is on, or the desk would not have asked, and its row on the Buddy page has Allow.
@@ -856,7 +885,7 @@ final class HelperAgent {
                 if copyText(text) { return pill.copied() }
             case .reveal(let path):
                 desk.opened()
-                NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
+                Task { [files] in _ = await files.open(path, shows: true) }
             case .settings:
                 desk.opened()
                 openSettings?()
@@ -884,6 +913,7 @@ final class HelperAgent {
             if let page = URL(string: address), page.scheme == "https" { Self.go(to: page) }
             return
         case .pickReminder(let id): return carry(out: desk.pick(id: id, now: Self.now), words: "")
+        case .pickFile(let id, let shows): return carry(out: desk.pickRow(id: id, shows: shows), words: "")
         case .later: desk.later(now: Self.now)
         case .stopKind: if let setting = desk.stopKind(now: Self.now) { engine.turn(setting, on: false) }
         default: return

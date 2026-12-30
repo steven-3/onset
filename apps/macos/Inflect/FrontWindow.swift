@@ -10,14 +10,17 @@ enum FrontWindow {
     private nonisolated struct Before: @unchecked Sendable { let window: AXUIElement, app: String, frame: CGRect }
     private static var before: Before?
 
-    static func arrange(_ to: FfiWindowPlace, of name: String) async -> FfiArranged {
+    static func arrange(_ to: FfiWindowPlace, of name: String, waits: Bool = false) async -> FfiArranged {
         if to == .back {
             guard let last = before else { return .noWindow }
             before = nil
             return await restore(last)
         }
         guard AXIsProcessTrusted(), let primary = NSScreen.screens.first else { return .noWindow }
-        guard let app = name.isEmpty ? NSWorkspace.shared.frontmostApplication : running(name) else { return name.isEmpty ? .noWindow : .notOpen(app: name) }
+        if waits { await comes(name) }
+        guard let app = name.isEmpty ? NSWorkspace.shared.frontmostApplication : running(name) else {
+            return name.isEmpty ? .noWindow : .notOpen(app: name.hasPrefix("/") ? URL(filePath: name).deletingPathExtension().lastPathComponent : name)
+        }
         // The accessibility of macOS counts from the top of the first screen.
         let screens = NSScreen.screens.map { Screen(whole: flipped($0.frame, primary.frame.maxY), free: flipped($0.visibleFrame, primary.frame.maxY)) }
         if to == .nextScreen, screens.count < 2 { return .oneScreen }
@@ -29,9 +32,34 @@ enum FrontWindow {
     /// The one with this name, or the only one that has it as a part of its own: "Chrome" is Google Chrome.
     private static func running(_ name: String) -> NSRunningApplication? {
         let all = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        if name.hasPrefix("/") { return all.first { RunningApps.path($0) == name } }
         if let one = all.first(where: { $0.localizedName?.localizedCaseInsensitiveCompare(name) == .orderedSame }) { return one }
         let some = all.filter { $0.localizedName?.localizedCaseInsensitiveContains(name) == true }
         return some.count == 1 ? some[0] : nil
+    }
+
+    /// An app that was just opened shows its window after a moment, a large one after some seconds.
+    private static func comes(_ path: String) async {
+        for _ in 0..<40 {
+            if let app = running(path), app.isFinishedLaunching, await hasWindow(app.processIdentifier) { return }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    @concurrent private nonisolated static func hasWindow(_ pid: pid_t) async -> Bool { window(of: pid) != nil }
+
+    private nonisolated static func window(of pid: pid_t) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, patience)
+        guard let window = element(app, kAXFocusedWindowAttribute) ?? element(app, kAXMainWindowAttribute) else { return nil }
+        AXUIElementSetMessagingTimeout(window, patience)
+        return window
+    }
+
+    /// Puts the window in front of this app into the Dock.
+    @concurrent nonisolated static func minimize(_ pid: pid_t) async -> Bool {
+        guard AXIsProcessTrusted(), let window = window(of: pid) else { return false }
+        return AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
     }
 
     nonisolated struct Screen: Sendable { let whole: CGRect, free: CGRect }
@@ -100,10 +128,7 @@ enum FrontWindow {
     }
 
     @concurrent private nonisolated static func move(_ pid: pid_t, _ name: String, _ to: FfiWindowPlace, _ screens: [Screen]) async -> (FfiArranged, Before?) {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, patience)
-        guard let window = element(app, kAXFocusedWindowAttribute) ?? element(app, kAXMainWindowAttribute), let now = frame(of: window) else { return (.noWindow, nil) }
-        AXUIElementSetMessagingTimeout(window, patience)
+        guard let window = window(of: pid), let now = frame(of: window) else { return (.noWindow, nil) }
         var full: CFTypeRef?
         if AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &full) == .success, full as? Bool == true { return (.noWindow, nil) }
         let here = screens.firstIndex { $0.whole.contains(CGPoint(x: now.midX, y: now.midY)) } ?? 0

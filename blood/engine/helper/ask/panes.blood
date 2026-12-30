@@ -1,0 +1,139 @@
+/// "Open the Bluetooth settings", "open the microphone permissions": pages of System Settings, by addresses that are all
+/// written here. What no app may switch, such as Bluetooth and dark mode, opens its page too, and the card says so. The
+/// screen can be sent to sleep, which `pmset` does without a permission.
+namespace onset.engine.helper.ask.panes
+
+@derive(Eq)
+enum Wish {
+    /// `is_switch`: the user wanted it switched, and not only shown.
+    Open { page: str, is_switch: bool }
+    SleepDisplay
+}
+
+priv struct Pane { names: str, page: str }
+
+/// After `x-apple.systempreferences:`.
+priv const PANES: [Pane; 34] = [
+    Pane { names: "bluetooth|blue_tooth", page: "com.apple.BluetoothSettings" }
+    Pane { names: "wifi|wi-fi|wi_fi|wireless", page: "com.apple.wifi-settings-extension" }
+    Pane { names: "network|internet|ethernet", page: "com.apple.Network-Settings.extension" }
+    Pane { names: "vpn", page: "com.apple.NetworkExtensionSettingsUI.NESettingsUIExtension" }
+    Pane { names: "notification|notifications", page: "com.apple.Notifications-Settings.extension" }
+    Pane { names: "sound|audio|sounds|speaker", page: "com.apple.Sound-Settings.extension" }
+    Pane { names: "focus|do_not_disturb", page: "com.apple.Focus-Settings.extension" }
+    Pane { names: "screen_time", page: "com.apple.Screen-Time-Settings.extension" }
+    Pane { names: "appearance|dark_mode|light_mode|theme", page: "com.apple.Appearance-Settings.extension" }
+    Pane { names: "accessibility", page: "com.apple.Accessibility-Settings.extension" }
+    Pane { names: "control_center|control_centre|menu_bar", page: "com.apple.ControlCenter-Settings.extension" }
+    Pane { names: "siri", page: "com.apple.Siri-Settings.extension" }
+    Pane { names: "spotlight", page: "com.apple.Spotlight-Settings.extension" }
+    Pane { names: "privacy|security|privacy_and_security|security_and_privacy", page: "com.apple.settings.PrivacySecurity.extension" }
+    Pane { names: "dock|desktop|desktop_and_dock|stage_manager|mission_control", page: "com.apple.Desktop-Settings.extension" }
+    Pane { names: "display|displays|screen|monitor|brightness|resolution|night_shift|true_tone", page: "com.apple.Displays-Settings.extension" }
+    Pane { names: "wallpaper|desktop_background|background|screen_saver|screensaver", page: "com.apple.Wallpaper-Settings.extension" }
+    Pane { names: "battery|energy|energy_saver|low_power|low_power_mode", page: "com.apple.Battery-Settings.extension" }
+    Pane { names: "lock_screen", page: "com.apple.Lock-Screen-Settings.extension" }
+    Pane { names: "touch_id|fingerprint", page: "com.apple.Touch-ID-Settings.extension" }
+    Pane { names: "users|users_and_groups|user", page: "com.apple.Users-Groups-Settings.extension" }
+    Pane { names: "keyboard|keyboard_shortcuts|dictation", page: "com.apple.Keyboard-Settings.extension" }
+    Pane { names: "mouse", page: "com.apple.Mouse-Settings.extension" }
+    Pane { names: "trackpad|track_pad|touchpad", page: "com.apple.Trackpad-Settings.extension" }
+    Pane { names: "printer|printers|scanner|printers_and_scanners", page: "com.apple.Print-Scan-Settings.extension" }
+    Pane { names: "software_update|update|updates|mac_update|macos_update", page: "com.apple.Software-Update-Settings.extension" }
+    Pane { names: "storage|disk", page: "com.apple.settings.Storage" }
+    Pane { names: "date_and_time|date|time|clock|time_zone", page: "com.apple.Date-Time-Settings.extension" }
+    Pane { names: "login_items|startup_items", page: "com.apple.LoginItems-Settings.extension" }
+    Pane { names: "sharing|file_sharing", page: "com.apple.Sharing-Settings.extension" }
+    Pane { names: "airdrop|air_drop|handoff", page: "com.apple.AirDrop-Handoff-Settings.extension" }
+    Pane { names: "time_machine|backup", page: "com.apple.Time-Machine-Settings.extension" }
+    Pane { names: "language|language_and_region|region", page: "com.apple.Localization-Settings.extension" }
+    Pane { names: "general", page: "com.apple.systempreferences.GeneralSettings" }
+]
+
+/// What apps may use, below Privacy.
+priv const PERMISSIONS: [Pane; 13] = [
+    Pane { names: "microphone|mic|mike", page: "Privacy_Microphone" }
+    Pane { names: "camera|webcam", page: "Privacy_Camera" }
+    Pane { names: "screen_recording|screen|screen_capture", page: "Privacy_ScreenCapture" }
+    Pane { names: "accessibility", page: "Privacy_Accessibility" }
+    Pane { names: "location|location_services", page: "Privacy_LocationServices" }
+    Pane { names: "full_disk_access|full_disk|disk", page: "Privacy_AllFiles" }
+    Pane { names: "files|files_and_folders|folders", page: "Privacy_FilesAndFolders" }
+    Pane { names: "automation", page: "Privacy_Automation" }
+    Pane { names: "calendar|calendars", page: "Privacy_Calendars" }
+    Pane { names: "reminder|reminders", page: "Privacy_Reminders" }
+    Pane { names: "contact|contacts", page: "Privacy_Contacts" }
+    Pane { names: "photo|photos", page: "Privacy_Photos" }
+    Pane { names: "speech_recognition|speech", page: "Privacy_SpeechRecognition" }
+]
+priv const PRIVACY: str = "com.apple.settings.PrivacySecurity.extension"
+
+priv const OPENS: str = "open|open_up|show|show_me|go_to|take_me_to|bring_up|pull_up|get_me|find me? to? the|my?"
+priv const SETTINGS: str = "settings|setting|preferences|preference|options|pane|panel"
+priv const ALLOWED: str = "permission|permissions|access|privacy|privacy_settings|permission_settings|permissions_settings|access_settings"
+priv const IN_SETTINGS: str = "in|on|of the|my|system|system_settings|mac? settings|preferences"
+/// What a switch is for and no public API of macOS turns.
+priv const SWITCHES: str = "bluetooth|blue_tooth|wifi|wi-fi|wi_fi|dark_mode|light_mode|night_shift|true_tone|do_not_disturb|focus|focus_mode|low_power_mode|airdrop|air_drop|vpn|stage_manager|siri"
+priv const SCREEN: str = "the|my|this? screen|display|displays|screens|monitor|monitors"
+
+priv const SLEEPS: [str; 5] = [
+    "turn|switch|shut off SCREEN"
+    "turn|switch|shut SCREEN off"
+    "put SCREEN to|in|into sleep"
+    "sleep SCREEN"
+    "send SCREEN to sleep"
+]
+
+/// One of these is in every sentence below. Most sentences have none, and are done with.
+priv fn says_settings(word: str) -> bool {
+    match word {
+        "settings" | "setting" | "preferences" | "preference" | "options" | "pane" | "panel" | "permission" | "permissions" | "access" | "privacy" | "turn" | "switch" | "put" | "enable" | "disable" | "activate" | "deactivate" | "toggle" | "change" | "go" | "shut" | "sleep" | "send" => true
+        _ => false
+    }
+}
+
+fn understand(text: str) -> Option<Wish> {
+    let all = onset.engine.helper.ask.words.words_of(text)
+    let range = onset.engine.helper.ask.wish.core(all)
+    if range.from >= range.to || onset.engine.helper.ask.wish.is_only_asked(all, range.from) { return .None }
+    let words = all[range.from..range.to]
+    let is_there = false
+    for word in words { if says_settings(word.low) { is_there = true } }
+    if !is_there { return .None }
+    for pattern in SLEEPS { if onset.engine.helper.ask.words.are(words, [pattern.replace("SCREEN", SCREEN)]) { return .Some(.SleepDisplay) } }
+    if switched(words) is .Some(page) { return .Some(.Open { page, is_switch: true }) }
+    let from = onset.engine.helper.ask.words.follows(words, 0, OPENS)?
+    for pane in PERMISSIONS {
+        let is_there = onset.engine.helper.ask.words.follows(words, from, "${pane.names} $ALLOWED") == .Some(words.len()) || onset.engine.helper.ask.words.follows(words, from, "permissions|permission|access|privacy_settings for|to|of the|my? ${pane.names}") == .Some(words.len())
+        if is_there { return .Some(.Open { page: "$PRIVACY?${pane.page}", is_switch: false }) }
+    }
+    for pane in PANES {
+        // "Settings for Bluetooth", "Bluetooth in the settings"
+        for pattern in ["${pane.names} $SETTINGS", "$SETTINGS for|of the|my? ${pane.names}", "${pane.names} $IN_SETTINGS"] { if onset.engine.helper.ask.words.follows(words, from, pattern) == .Some(words.len()) { return .Some(.Open { page: pane.page.clone(), is_switch: false }) } }
+    }
+    .None
+}
+
+/// "Turn on Bluetooth", "switch to dark mode"
+priv fn switched(words: [onset.engine.helper.ask.words.Word]) -> Option<str> {
+    let at: Option<u64> = .None
+    for (pattern, start) in [
+        ("turn|switch|put on|off the|my? NAME", "turn|switch|put on|off the|my?"), ("turn|switch|put the|my? NAME on|off", "turn|switch|put the|my?"), ("enable|disable|activate|deactivate|toggle the|my? NAME", "enable|disable|activate|deactivate|toggle the|my?"),
+        ("switch|change|go|turn my_mac|the_mac|it|everything|back? to|into|in dark_mode|light_mode", "switch|change|go|turn my_mac|the_mac|it|everything|back? to|into|in")
+    ] {
+        if onset.engine.helper.ask.words.are(words, [pattern.replace("NAME", SWITCHES)]) { at = onset.engine.helper.ask.words.follows(words, 0, start) }
+    }
+    let from = at?
+    for pane in PANES { if onset.engine.helper.ask.words.follows(words, from, "${pane.names} mode? on|off?") == .Some(words.len()) { return .Some(pane.page.clone()) } }
+    .None
+}
+
+/// What the user asked for: the page itself, or something that is switched there.
+@derive(Copy)
+enum Of { Page, Switch }
+
+/// The card after `Order.OpenPane`. None when the page says enough.
+fn opened(of: Of, is_open: bool) -> Option<onset.engine.helper.Alert> {
+    if !is_open { return .Some(onset.engine.helper.ask.card(.Failed, onset.core.copy.PANE_FAILED, "")) }
+    if of is .Switch { .Some(onset.engine.helper.ask.card(.Hint, onset.core.copy.PANE_SWITCH, onset.core.copy.PANE_SWITCH_ABOUT)) } else { .None }
+}

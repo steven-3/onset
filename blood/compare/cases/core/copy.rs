@@ -632,6 +632,37 @@ const WORDS: &[(&str, &str)] = words![
     ASK_REPEAT_UNCLEAR
     ASK_REPEAT_UNCLEAR_ABOUT
     CHANGE_NONE_ABOUT
+    FILE_OPENED
+    FILE_SHOWN
+    FILE_SHOWN_ABOUT
+    FILE_IN_FINDER
+    FILE_NONE
+    FILE_NONE_ABOUT
+    FOLDER_HOME
+    FOLDER_ICLOUD
+    FOLDER_FAILED
+    APPS_NONE_OPEN
+    APP_IN_FRONT
+    APP_IS_HIDDEN
+    APP_ASKED_ABOUT
+    APP_KEPT
+    OTHERS_HIDDEN
+    OTHERS_NONE
+    WINDOW_MINIMIZED
+    PANE_FAILED
+    PANE_SWITCH
+    PANE_SWITCH_ABOUT
+    DISPLAY_FAILED
+    STEPS_WORKING
+    STEPS_DONE
+    STEPS_NONE
+    STEP_OPENED
+    STEP_LEFT
+    STEP_RIGHT
+    STEP_DONE
+    STEP_NOT_DONE
+    STEP_TWO
+    STEP_ALONE
     CHANGE_WHICH
     CHANGE_NO_DAY
     CHANGE_WHEN
@@ -866,6 +897,14 @@ fn say(s: &Say) -> Option<String> {
         "brief_first" => copy::brief_first(&s.text, &s.text),
         "brief_leave_by" => copy::brief_leave_by(&s.text, &s.text),
         "brief_leave_now" => copy::brief_leave_now(&s.text),
+        "file_failed" => copy::file_failed(text),
+        "file_none" => copy::file_none(text),
+        "app_quit" => copy::app_quit(text),
+        "app_asked" => copy::app_asked(text),
+        "app_hidden" => copy::app_hidden(text),
+        "app_failed" => copy::app_failed(text),
+        "apps_open" => copy::apps_open(s.number),
+        "steps_some" => copy::steps_some(s.number, s.number),
         "app_none" => copy::app_none(&s.text),
         "apps_several" => copy::apps_several(&s.text),
         "ask_reminder_when" => {

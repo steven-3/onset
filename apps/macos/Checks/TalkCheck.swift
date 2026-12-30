@@ -136,6 +136,7 @@ extension Behavior {
         try await checkTimers()
         try await checkEvents()
         try await checkOpening()
+        try await checkPullingUp()
         try await checkDaily()
 
         // The reminder as EventKit gets it, on no list.
@@ -273,8 +274,9 @@ extension Behavior {
         try await settle()
         try expect(sample.items.events.map(\.title) == ["Made-up event", "Lunch with Ada"], "\(sample.items.events)")
         let added = sample.items.events[1]
+        // Until 3 at night "tomorrow" is the day that has just begun.
         try expect(added.end - added.start == 3_600_000 && Calendar.current.component(.hour, from: Date(ms: added.start)) == 13
-                     && Calendar.current.isDateInTomorrow(Date(ms: added.start)))
+                     && Calendar.current.isDate(Date(ms: added.start), inSameDayAs: .now.addingTimeInterval(21 * 3600)))
         try expect(card?.mark == .event && card?.title == "Lunch with Ada", "\(String(describing: card))")
         try press(CoreCopy.undo)
         try await settle()

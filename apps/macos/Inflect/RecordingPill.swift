@@ -512,7 +512,7 @@ final class RecordingPill {
     private func perform(_ action: PillView.Action) {
         do {
             switch action {
-            case .step, .later, .stopKind, .thread, .source, .pickReminder: onAlertAction?(action)
+            case .step, .later, .stopKind, .thread, .source, .pickReminder, .pickFile: onAlertAction?(action)
             case .more: showMore()
             case .dismiss:
                 if case .alert = state { onAlertAction?(.dismiss) }

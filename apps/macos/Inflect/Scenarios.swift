@@ -456,6 +456,8 @@ final class HelperSample {
     var open: [FfiOpenReminder] = []
     /// What is selected in the app in front.
     var selected = FfiSelected.nothing
+    /// What Spotlight finds.
+    var files = FileSample.all
 
     /// Nothing is connected without `name`.
     init(_ name: String? = "Studio Mac", desk: FfiHelperDesk = FfiHelperDesk(servers: [], told: [])) {
@@ -493,15 +495,23 @@ final class HelperSample {
     func stopKind() { _ = desk.stopKind(now: now) }
     /// Says `words` to Onset. `done` is how the order went.
     func say(_ words: String, _ done: ((UInt64) -> FfiTalkDone)? = nil, service: String? = "OpenRouter") {
+        let order = order(words, service: service)
+        var asked: UInt64 = 0
+        if case .ask(let id, _, _, _, _) = order { asked = id }
+        if case .look(let id, _) = order { asked = id }
+        if let done { desk.talkDone(done: done(asked), now: now) }
+    }
+
+    /// What the app would do for these words, with made-up lists of files and apps.
+    func order(_ words: String, service: String? = "OpenRouter") -> FfiTalkOrder {
         var order = desk.talked(words: words, choice: choice, service: service,
                                 zone: FfiAgendaZone(offsets: [FfiAgendaOffset(since: 0, seconds: 0)], twelveHours: false), now: now)
         if order == .readSelection { order = desk.takeSelection(found: selected, now: now) }
         if case .findReminders = order { order = desk.pickReminder(reminders: open, now: now) }
         if order == .findApp { order = desk.pickApp(apps: AppSample.all, now: now) }
-        var asked: UInt64 = 0
-        if case .ask(let id, _, _, _, _) = order { asked = id }
-        if case .look(let id, _) = order { asked = id }
-        if let done { desk.talkDone(done: done(asked), now: now) }
+        if case .findFiles = order { order = desk.pickFile(files: files, now: now) }
+        if order == .findRunning { order = desk.pickRunning(apps: RunningSample.all, now: now) }
+        return order
     }
 }
 
@@ -643,9 +653,69 @@ final class MacSample: MacSource {
         return .done(play: .play, title: song.title, by: "Ada Example")
     }
     private(set) var spots: [FfiWindowPlace] = []
-    func arrange(_ to: FfiWindowPlace, of app: String) async -> FfiArranged {
+    func arrange(_ to: FfiWindowPlace, of app: String, waits: Bool) async -> FfiArranged {
         spots.append(to)
-        return .done(to: to, app: "Made-up", wide: 1280, high: 720)
+        let name = app.hasPrefix("/") ? URL(filePath: app).deletingPathExtension().lastPathComponent : "Made-up"
+        return .done(to: to, app: name, wide: 1280, high: 720)
+    }
+}
+
+/// Finds made-up files, and opens nothing.
+final class FileSample: FileSource {
+    /// Under the made-up home folder of somebody, `days` before the first one of `AgendaSample`.
+    static func file(_ path: String, _ types: [String], days: Int, uses: UInt64 = 1) -> FfiFile {
+        let at = AgendaSample.time(-days, "17:20")
+        return FfiFile(path: "/Users/ada/" + path, types: types + ["public.data", "public.item"], added: at, changed: at, used: at, uses: uses, isDownload: path.hasPrefix("Downloads/"))
+    }
+    static let all = [
+        file("Documents/Work/Budget 2027.xlsx", ["org.openxmlformats.spreadsheetml.sheet"], days: 0, uses: 12),
+        file("Desktop/Budget Lisbon trip.numbers", ["com.apple.iwork.numbers.sffnumbers"], days: 1),
+        file("Downloads/Budget proposal from the agency, second version with comments.pdf", ["com.adobe.pdf"], days: 4),
+        file("Documents/Archive/Budget 2025.xlsx", ["org.openxmlformats.spreadsheetml.sheet"], days: 60),
+        file("Documents/Archive/Budget 2024.xlsx", ["org.openxmlformats.spreadsheetml.sheet"], days: 400),
+        file("Documents/Archive/Budget 2023.xlsx", ["org.openxmlformats.spreadsheetml.sheet"], days: 800),
+        file("Documents/Resume.pdf", ["com.adobe.pdf"], days: 3),
+        file("Downloads/Installer.dmg", ["com.apple.disk-image-udif"], days: 2),
+    ]
+    var all = FileSample.all
+    var went: FfiFileWent?
+    private(set) var searches: [FfiFileSearch] = []
+    private(set) var opened: [String] = []
+    private(set) var shown: [String] = []
+    private(set) var folders: [FfiFolder] = []
+    func find(_ search: FfiFileSearch) async -> [FfiFile] {
+        searches.append(search)
+        return all
+    }
+    func open(_ path: String, shows: Bool) async -> FfiFileWent {
+        if shows { shown.append(path) } else { opened.append(path) }
+        return went ?? (shows ? .shown : .opened)
+    }
+    func open(_ folder: FfiFolder) async -> FfiFileWent {
+        folders.append(folder)
+        return went ?? .opened
+    }
+}
+
+/// Hides and quits nothing.
+final class RunningSample: RunningSource {
+    static let all = ["Safari", "Mail", "Spotify", "Finder"].enumerated().map { FfiRunning(name: $1, file: $1, path: "/made-up/\($1).app", isInFront: $0 == 0) }
+    var went = FfiAppWent.done
+    private(set) var handled: [(FfiAppDo, [String])] = []
+    private(set) var panes: [String] = []
+    private(set) var sleeps = 0
+    func all() -> [FfiRunning] { Self.all }
+    func handle(_ does: FfiAppDo, _ paths: [String]) async -> FfiAppWent {
+        handled.append((does, paths))
+        return went
+    }
+    func openPane(_ page: String) async -> Bool {
+        panes.append(page)
+        return true
+    }
+    func sleepDisplay() async -> Bool {
+        sleeps += 1
+        return true
     }
 }
 

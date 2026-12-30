@@ -41,6 +41,9 @@ priv fn name_of(order: Order) -> Option<str> {
         .Unmake { .. } | .RemoveEvent { .. } => "undo"
         .AddEvent { .. } => "add_event"
         .FindApp => "find_app"
+        .FindFiles(_) | .OpenFile { .. } | .OpenFolder { .. } => "open_file"
+        .FindRunning | .Handle { .. } => "apps"
+        .OpenPane { .. } | .SleepDisplay => "system_settings"
         .OpenApp { .. } => "open_app"
         .OpenPage { .. } => "open_page"
         .Open { .. } => "open_thread"
@@ -101,7 +104,7 @@ priv fn Ask.remember(mut a: Ask, talk: Kept, alert: onset.engine.helper.Alert, w
     let is_of_the_day = a.earlier.is_about_the_day || show is .Some(.Agenda(_)) | .Some(.Brief(_)) || (alert.mark is .List && alert.title != onset.core.copy.FACTS)
     // What Onset did itself went to nobody, but for the weather, pictures and places, which have nothing of the user's own.
     let is_known = talk.service is .Some(_) || show is .Some(.Weather(_)) | .Some(.Pictures(_)) | .Some(.Map(_))
-    let answer = if a.earlier.subject is .Some(.Shot { .. }) | .Some(.Mac(_)) { onset.engine.helper.ask.past.ONLY_HERE.clone() } else if alert.mark is .Answer { if show is .Some(.Board(it)) { "${alert.line} (${onset.engine.helper.ask.board.words(it)})" } else { alert.line.clone() } } else { onset.engine.helper.ask.past.said(alert) }
+    let answer = if talk.did is "open_file" | "apps" | "find_app" | "open_app" || a.earlier.subject is .Some(.Shot { .. }) | .Some(.Mac(_)) { onset.engine.helper.ask.past.ONLY_HERE.clone() } else if alert.mark is .Answer { if show is .Some(.Board(it)) { "${alert.line} (${onset.engine.helper.ask.board.words(it)})" } else { alert.line.clone() } } else { onset.engine.helper.ask.past.said(alert) }
     a.past.add(onset.engine.helper.ask.past.Talk {
         exchange: onset.engine.helper.ask.question.Exchange { question: onset.engine.helper.ask.question.asked_words(talk.words), answer }
         at: talk.at

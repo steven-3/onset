@@ -392,17 +392,20 @@ pub fn onset.engine.helper.Desk.pick(mut d: onset.engine.helper.Desk, id: str, n
     .Nothing
 }
 
-/// "The second one", "the one about the rent". None when the words mean none of them.
-fn onset.engine.helper.Desk.pick_by_words(mut d: onset.engine.helper.Desk, p: Picking, words: str, now: u64) -> Option<onset.engine.helper.ask.Order> {
+/// Which row of `most` "the second one" and "the last one" are, from 0.
+fn place_said(words: str, most: u64) -> Option<u64> {
     let all = onset.engine.helper.ask.words.words_of(words)
     let range = onset.engine.helper.ask.wish.core(all)
-    if range.from >= range.to { return .None }
+    if range.from >= range.to || most == 0 { return .None }
     let said = all[range.from..range.to]
-    let place: Option<u64> = .None
     let names = ["first|1st|top", "second|2nd", "third|3rd", "fourth|4th", "fifth|5th", "sixth|6th"]
-    for at in 0..names.len() { if onset.engine.helper.ask.words.are(said, ["the? ${names[at]} one|reminder?"]) { place = .Some(at) } }
-    if onset.engine.helper.ask.words.are(said, ["the? last|bottom one|reminder?"]) { place = .Some(std.num.min(p.found.len(), MOST_PICKS) - 1) }
-    if place is .Some(at) { return if at < p.found.len() { .Some(d.change(p.found[at], p.wish.what, p.zone, now)) } else { .None } }
+    for at in 0..names.len() { if onset.engine.helper.ask.words.are(said, ["open|show_me|take|pick? the? ${names[at]} one|reminder|file?"]) { return if at < most { .Some(at) } else { .None } } }
+    if onset.engine.helper.ask.words.are(said, ["open|show_me|take|pick? the? last|bottom one|reminder|file?"]) { .Some(most - 1) } else { .None }
+}
+
+/// "The second one", "the one about the rent". None when the words mean none of them.
+fn onset.engine.helper.Desk.pick_by_words(mut d: onset.engine.helper.Desk, p: Picking, words: str, now: u64) -> Option<onset.engine.helper.ask.Order> {
+    if place_said(words, std.num.min(p.found.len(), MOST_PICKS)) is .Some(at) { return .Some(d.change(p.found[at], p.wish.what, p.zone, now)) }
     let found = fitting(words, true, p.found)
     if found.len() == 1 { .Some(d.change(found[0], p.wish.what, p.zone, now)) } else { .None }
 }

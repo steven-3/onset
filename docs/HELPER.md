@@ -202,6 +202,11 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 | Timer | "Set a timer for 10 minutes", "10 minute timer for the pasta", "wake me in half an hour", "how long is left on my timer", "cancel the timer" | See Timers |
 | Event | "Put lunch with Ada on my calendar tomorrow at 1", "add a dentist appointment on Friday at 3 for an hour", "schedule a call with Kim tomorrow from 3 to 4" | A new event in Calendar, with its day, its time and Undo. See Events by voice |
 | App or page | "Open Spotify", "launch Word", "open my calendar", "open github.com", "go to github dot com" | It opens. See Apps and pages |
+| Site | "Pull up my Gmail", "search YouTube for sourdough", "directions to the airport" | Its page opens in the browser. See Apps and pages |
+| File or folder | "Pull up my resume", "open the budget spreadsheet from last week", "open the last thing I downloaded", "where is the lease?", "open my downloads" | It opens, or up to five rows to pick from. See Files |
+| Apps that run | "What's open?", "hide Slack", "hide everything except Safari", "minimize this window", "quit Spotify" | See Apps that run |
+| System Settings | "Open the Bluetooth settings", "open the microphone permissions", "turn on dark mode", "turn off the display" | Its page opens, or the display goes to sleep. See Apps that run |
+| Several at once | "Open Slack and Notes side by side", "turn it down, open my resume and remind me at 5 to call Ada" | One after the other, with one card. See Several things at once |
 | Thread | "Open the thread that waits" | It opens |
 | Dictations | "What did I just dictate?", "What did I say about the landlord?", "Find what I dictated yesterday about the invoice", "Copy my last dictation" | See Dictations from History |
 | What it costs | "How much have we spent on AI today?", "What do you cost me a month?", "Token usage this week", "AI spend by model", "and yesterday?" | See What it costs |
@@ -258,7 +263,7 @@ The shortcut is Right Command at first. It is beside Right Option, every Mac key
 
 **What a service may have done.** The rules know many sentences and not all. When they take one for a question, the service may write a line that nobody sees in place of an answer (`ask/act.blood`), and the desk hands the next step out with `next_words`:
 
-- `DO_THIS: Remind me on Friday at 9 to book the flight`: the sentence goes through the rules as if the user had said it, so nothing can be done that the user cannot say. It never opens a web address. When titles, a window or pages of a search went along, only lists, reminders, timers and new events are done, which the card shows and Undo takes away.
+- `DO_THIS: Remind me on Friday at 9 to book the flight`: the sentence goes through the rules as if the user had said it, so nothing can be done that the user cannot say. It never opens a web address, only a site of the fixed list. It may write up to four of these lines, see Several things at once. When titles, a window or pages of a search went along, only lists, reminders, timers and new events are done, which the card shows and Undo takes away.
 - `LOOK_AT: window` and `LOOK_AT: day`: the same question once more with that. The window needs `helper.read_window`, and without it the card asks for it.
 - `SHOW: {…}` after an answer: a small visual below it, see `ask/board.blood`.
 - "Ask Grok Bot to check" after a talk goes to the service first, which writes the whole question.
@@ -422,6 +427,31 @@ Also not proven: a dictation with a real voice into a field of the card, with th
 - The whole name goes first, then a part of it, such as "Chrome" or "Word", then a few other names, such as "VS Code". Two that fit are named on the card and none opens. After "my" and "the" only the whole name counts. An uninstaller is never meant.
 - When no app fits, the card says so only for a clear order: "open" or "launch" and a name with a capital letter. "Open the door", "can you open Photoshop?" and "start over" are questions then.
 - A page needs its domain, with a known ending. It opens in the browser of the user, always with https. "main.rs", addresses of numbers, other schemes, ports, sign-ins and anything after "?" are refused and stay questions.
+- `ask/sites.blood` has a fixed table of 45 known sites, with the address of the page and, for some, of the search. What the user said gets into an address only encoded, as the words of the search. Directions open Apple's maps, or Google Maps when the user names them.
+
+## Files
+
+`blood/engine/helper/ask/files.blood` understands the words and picks, and `Files.swift` asks Spotlight (`NSMetadataQuery`) and opens. Only the Blood engine does. No service hears of it, neither the words nor a name of a file, also not in a later question.
+
+- Spotlight is asked for names, kinds and times, in the home folder of the user, in iCloud Drive and in the folders of other clouds. No file is read. Hidden files, the Library, the inside of packages and folders of tools such as `node_modules` never count. At most 200 files get to the desk, after two seconds at the latest.
+- What was used last and most goes first. A file that is called just what was said counts as newer than it is, and one that has the word only as a part of another comes last.
+- One that is clearly meant opens. Of several the card shows up to five, with folder and day. A click opens one, "the second one" and "the one in Documents" do too, and the sign at the right shows it in the Finder.
+- **What could run something is never opened**, only shown in the Finder: the user opens it there. The list is of what may open (documents, pictures, sound, films, tables, plain text), so an ending that nobody thought of is not on it. The type that Spotlight knows has to agree, whatever the name says. An alias and a link do not open either.
+- Only a path of the last list of Spotlight is opened. The shell refuses all others.
+
+## Apps that run
+
+`ask/running.blood` and `ask/panes.blood` understand them, and `RunningApps.swift` does them, with public API alone.
+
+- **Hide, minimize, quit** as the menu of the app does. Quit asks the app, never by force. When it is still open after two seconds, the card says that it may ask about something to save. The Finder and Onset never quit. "Close it" quits nothing. A window goes into the Dock with the permission for Accessibility that Onset has for pasting, and the rest needs none.
+- **System Settings** open at one of 47 pages, whose addresses are all in the code. What no public API turns, such as Bluetooth, Wi-Fi, Focus and dark mode, opens its page, and the card says that only the user can switch it.
+- **The display** goes to sleep with `pmset displaysleepnow`, a tool of macOS.
+
+## Several things at once
+
+`ask/steps.blood` takes a sentence apart only where the rules know each part: at most four. Each part goes through the same rules as a sentence of its own, one after the other, and the next waits until the app said how the last one went. One card tells what was done and what was not. Lists, answers and pictures need a card of their own and are no part. Other words end what is still to come.
+
+A service may write up to four `DO_THIS:` lines. The rules of What a service may have done hold for each line and for each part of it: with text of others in the question, no file, page, setting or app that runs is touched.
 
 ## Dictations from History
 
@@ -581,6 +611,7 @@ Neither was tried between two Macs. See the open points below.
 
 ## Not proven
 
+- Files, apps that run, System Settings and several things at once with those of a real person. Checks have made-up ones. The real Spotlight was asked about a folder of made-up files only. Whether macOS asks before a file in Documents, Desktop or Downloads opens for Onset, and how well the ranking fits a full disk, only a real use shows.
 - Anything over `https`: Tailscale, T3 Connect, and whether the three streams share one connection there, as HTTP/2 allows. On one Mac they are three connections.
 - Whether T3 Connect cuts a stream that is silent for 90 seconds. If it does, the helper connects again and loses nothing. A shorter `heartbeat_ms` would avoid it.
 - Real sleep and a real change of network. The tests cut connections and let them go silent.

@@ -38,6 +38,8 @@ struct ShowLayout {
             parts = PictureParts(PictureParts.items(pictures.all), source: pictures.source, images: images, box: ShowLayout.wide(below: max(below, top + DesignTokens.Bar.buddySymbol + Space.gap), width: width), left: left)
         case .dictations(let dictations):
             parts = DictationParts(dictations, box: CGRect(x: left, y: below, width: right - left, height: 0))
+        case .files(let files):
+            parts = FileParts(files, box: CGRect(x: left, y: below, width: right - left, height: 0))
         case .mac(let mac):
             parts = MacParts(mac, box: CGRect(x: left, y: below, width: right - left, height: 0))
         case .map(let map):
@@ -233,6 +235,7 @@ extension FfiShow {
         case .mac(let mac): mac.symbol
         case .brief: "sun.horizon.fill"
         case .board: "square.grid.2x2.fill"
+        case .files: "doc.fill"
         }
     }
 }

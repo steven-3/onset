@@ -493,6 +493,15 @@ public final class FfiHelperDesk: Sendable {
     /// The installed apps, after `FfiTalkOrder.findApp`.
     public func pickApp(apps: [FfiApp], now: UInt64) -> FfiTalkOrder { (try? ask("pick_app", ["apps": apps, "now": now] as Fields)) ?? .nothing }
 
+    /// After `FfiTalkOrder.findFiles`. Only one of these may be opened.
+    public func pickFile(files: [FfiFile], now: UInt64) -> FfiTalkOrder { (try? ask("pick_file", ["files": files, "now": now] as Fields)) ?? .nothing }
+
+    /// After `FfiTalkOrder.findRunning`.
+    public func pickRunning(apps: [FfiRunning], now: UInt64) -> FfiTalkOrder { (try? ask("pick_running", ["apps": apps, "now": now] as Fields)) ?? .nothing }
+
+    /// The user clicked a row of `FfiShownFiles`. `shows`: the sign beside it, for the Finder.
+    public func pickRow(id: UInt64, shows: Bool) -> FfiTalkOrder { (try? ask("pick_row", ["id": id, "shows": shows] as Fields)) ?? .nothing }
+
     /// After `FfiTalkOrder.playSong`, when Spotify is to play it and has no link.
     public func findTrack(now: UInt64) -> FfiTalkOrder { (try? ask("find_track", now)) ?? .nothing }
 

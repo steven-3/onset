@@ -12,6 +12,7 @@ pub enum Show {
     Map(onset.engine.helper.ask.map.Map)
     Shot(onset.engine.helper.ask.last_shot.Shot)
     Dictations(onset.engine.helper.ask.recall.Dictations)
+    Files(onset.engine.helper.ask.files.Files)
     Mac(onset.engine.helper.ask.mac.Mac)
     /// The day in the morning.
     Brief(onset.engine.helper.ask.brief.Brief)

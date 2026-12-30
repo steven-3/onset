@@ -58,12 +58,25 @@ pub enum Order {
     Play(onset.engine.helper.ask.mac.Play)
     /// One song. Where Spotify is to play it and has no link yet, `Desk.find_track` comes first.
     PlaySong(onset.engine.helper.ask.song.Song)
-    /// `app`: a window of this one, and not the one in front.
+    /// `app`: a window of this one, by its name or its path, and not the one in front. `waits`: it has just been opened.
     Arrange {
         to: onset.engine.helper.ask.arrange.Spot
         @std.Json(omit_empty)
         app: str = ""
+        waits: bool = false
     }
+    /// Asks Spotlight, for `Desk.pick_file`.
+    FindFiles(onset.engine.helper.ask.files.Search)
+    /// One of those that were found. `shows`: in the Finder, without opening it.
+    OpenFile { path: str, shows: bool }
+    OpenFolder { place: onset.engine.helper.ask.files.Place }
+    /// Lists the apps that run, for `Desk.pick_running`.
+    FindRunning
+    /// These are of that list. For `Minimize` it is one, and its window in front.
+    Handle { does: onset.engine.helper.ask.running.Do, paths: Vec<str> }
+    /// Of System Settings, from the fixed list in `panes`.
+    OpenPane { page: str }
+    SleepDisplay
     /// Looks something up for a card, see `look`. `id` comes back with what was found.
     Look { id: u64, of: onset.engine.helper.ask.look.Fetch }
     /// The reminders that are not done, for `Desk.pick_reminder`. `asks`: macOS may ask the user for the permission.
@@ -87,6 +100,13 @@ pub enum Done {
     EventFailed
     EventRemoved { removed: bool }
     AppFailed
+    AppOpened
+    /// After `Order.OpenFile` and `Order.OpenFolder`.
+    FileWent { how: onset.engine.helper.ask.files.Went }
+    /// After `Order.Handle`.
+    Handled { how: onset.engine.helper.ask.running.Went }
+    PaneOpened { opened: bool }
+    DisplaySlept { slept: bool }
     ShotSaved { path: str }
     ShotCopied
     /// The user pressed Escape instead of picking a part.
@@ -183,6 +203,7 @@ enum Lacking {
     Event(onset.engine.helper.ask.event.Event)
     /// Which of these reminders.
     Which(onset.engine.helper.ask.change.Picking)
+    WhichFile(onset.engine.helper.ask.files.Choice)
     /// Where this one goes.
     MoveTo { one: onset.engine.helper.ask.change.Open, zone: onset.engine.helper.agenda.Zone }
 }
@@ -206,7 +227,12 @@ enum Forced {
     Seeing { window: bool, day: bool }
     /// The song of `finding` with what was found for it.
     Song
+    /// The next of several things, see `steps`.
+    Step
 }
+
+/// Several that a service wants done at once.
+struct Lines { all: Vec<str>, how: Forced, words: str, service: str }
 
 /// The words of the user, and what went along with them.
 struct Behind { words: str, window: bool, day: bool }
@@ -232,6 +258,15 @@ struct Ask {
     selecting: Option<onset.engine.helper.ask.rewrite.Selecting> = .None
     picking: Option<onset.engine.helper.ask.change.Picking> = .None
     changing: Option<onset.engine.helper.ask.change.Changing> = .None
+    seeking: Option<onset.engine.helper.ask.files.Seeking> = .None
+    opening: Option<onset.engine.helper.ask.files.Opening> = .None
+    listing: Option<onset.engine.helper.ask.running.Listing> = .None
+    doing: Option<onset.engine.helper.ask.running.Doing> = .None
+    /// The page of System Settings that opens is for something that no app may switch.
+    switching: bool = false
+    lines: Option<Lines> = .None
+    planning: Option<onset.engine.helper.ask.steps.Planning> = .None
+    several: Option<onset.engine.helper.ask.steps.Several> = .None
     /// The tool that waits for a click on the card.
     offered: Option<Offered> = .None
     /// The user keeps the card with its pin, or has typed into its field.
@@ -480,7 +515,7 @@ fn Ask.cover(mut a: Ask, now: u64) {
 fn Ask.wait_for_words(mut a: Ask, wish: Lacking, now: u64) { a.unfinished = .Some(Unfinished { wish: wish.clone(), until: now + UNFINISHED_MS }) }
 
 /// Also ends the wait for an answer, and forgets what was asked before.
-fn Ask.is_looking(a: Ask) -> bool { a.looking is .Some(_) || a.selecting is .Some(_) || a.picking is .Some(_) }
+fn Ask.is_looking(a: Ask) -> bool { a.looking is .Some(_) || a.selecting is .Some(_) || a.picking is .Some(_) || a.seeking is .Some(_) || a.listing is .Some(_) || a.planning is .Some(_) || a.several is .Some(_) }
 
 /// The first of those that are being written, which has its outcome now.
 priv fn Ask.added(mut a: Ask, is_event: bool) -> Option<Adding> {
@@ -501,8 +536,29 @@ fn Ask.close(mut a: Ask) {
     a.looking = .None
     a.selecting = .None
     a.picking = .None
+    a.seeking = .None
+    a.listing = .None
+    a.planning = .None
+    a.several = .None
     a.next = .None
     a.threads.close()
+}
+
+/// Until the last of several things is done.
+fn Ask.wait_for_steps(mut a: Ask) {
+    let is_seen = a.card is .Some(before) && before.is_seen
+    a.card = .Some(Card { alert: card(.Asking, onset.core.copy.STEPS_WORKING, ""), until: .None, is_seen })
+}
+
+/// The card of one of several things, which is not shown by itself.
+fn Ask.take_alert(mut a: Ask) -> Option<onset.engine.helper.Alert> { if a.card.take() is .Some(card) { .Some(card.alert.clone()) } else { .None } }
+
+/// Nothing goes out for it, and the card says that it was not done.
+fn Ask.give_up_question(mut a: Ask, why: str) {
+    a.asking = .None
+    a.selecting = .None
+    a.trouble = .None
+    a.show(card(.Hint, why, ""), 0)
 }
 
 /// The question and the service, if it is still waited for.
@@ -589,6 +645,7 @@ priv fn onset.engine.helper.Desk.finish(mut d: onset.engine.helper.Desk, wish: L
             .Some(d.add_event(.Add(whole), zone, now))
         }
         .Which(picking) => d.pick_by_words(picking, words, now)
+        .WhichFile(choice) => d.pick_file_by_words(choice, words)
         .MoveTo { one, .. } => if onset.engine.helper.ask.change.time_of(words) is .Some(to) { .Some(d.change(one, .Move(to), zone, now)) } else { .None }
     }
 }
@@ -665,10 +722,13 @@ priv fn onset.engine.helper.Desk.goes_on(mut d: onset.engine.helper.Desk, asked:
     let .Some(act) = onset.engine.helper.ask.act.read(answer) else { return false }
     let names_grok = onset.core.chars.lowercase(asked.words).contains("grok") || d.ask.earlier.exchanges.any({ it => onset.core.chars.lowercase(it.question).contains("grok") })
     let has_others = d.ask.earlier.is_of_others
+    let how: Forced = .Act { is_careful: asked.is_private || has_searched || !asked.tool.is_empty(), has_others, names_grok, wants_kept: onset.engine.helper.ask.facts.understand(asked.words) is .Some(.Keep(_)) }
     if d.ask.keeping.take() is .Some(it) { d.ask.keeping = .Some(Keeping { is_private: it.is_private || asked.is_private || !asked.tool.is_empty() || !tool.is_empty(), is_of_others: it.is_of_others || has_others || has_searched, ..it }) }
+    let lines = onset.engine.helper.ask.act.sentences(answer)
+    if lines.len() > 1 { d.ask.lines = .Some(Lines { all: lines.clone(), how, words: asked.words.clone(), service: asked.service.clone() }) }
     d.ask.next = .Some(match act {
         // The pages of a search are of other people too.
-        .Say(sentence) => Next { words: sentence, how: .Act { is_careful: asked.is_private || has_searched || !asked.tool.is_empty(), has_others, names_grok, wants_kept: onset.engine.helper.ask.facts.understand(asked.words) is .Some(.Keep(_)) } }
+        .Say(sentence) => if lines.len() > 1 { Next { words: "", how: .Step } } else { Next { words: sentence, how } }
         .SeeWindow => if asked.is_about_the_window { return false } else { Next { words: asked.words.clone(), how: .Seeing { window: true, day: asked.is_about_the_day } } }
         .SeeDay => if asked.is_about_the_day { return false } else { Next { words: asked.words.clone(), how: .Seeing { window: asked.is_about_the_window, day: true } } }
     })
@@ -680,11 +740,22 @@ priv fn onset.engine.helper.Desk.goes_on(mut d: onset.engine.helper.Desk, asked:
 
 /// The installed apps, after `Order.FindApp`. Only one of these is opened.
 pub fn onset.engine.helper.Desk.pick_app(mut d: onset.engine.helper.Desk, apps: [onset.engine.helper.ask.launch.App], now: u64) -> Order {
+    if d.ask.planning.take() is .Some(it) { return d.begin_steps(it, apps, now) }
+    let order = d.of_apps(apps, now)
+    d.step_order(order, now)
+}
+
+priv fn onset.engine.helper.Desk.of_apps(mut d: onset.engine.helper.Desk, apps: [onset.engine.helper.ask.launch.App], now: u64) -> Order {
     let .Some(looking) = d.ask.looking.take() else { return .Nothing }
     let found = onset.engine.helper.ask.launch.fitting(looking.name, apps, looking.is_whole)
     if found.len() == 1 {
         d.ask.made = .None
         return .OpenApp { path: found[0].path.clone() }
+    }
+    // "Pull up my Gmail" and "pull up my resume"
+    if found.is_empty() && d.may_pull_up() {
+        if onset.engine.helper.ask.sites.of_name(looking.name) is .Some(page) { return .OpenPage { address: page.address } }
+        if !looking.is_sure && onset.engine.helper.ask.files.unnamed(looking.words) is .Some(wish) { return d.find_file(wish, looking.words, looking.service, looking.earlier, looking.zone) }
     }
     if found.is_empty() && !looking.is_sure { return d.ask_service(looking.words, looking.service, looking.earlier, looking.zone, now) }
     let name = onset.engine.helper.tidy(looking.name, NAME_CHARS)
@@ -698,11 +769,31 @@ pub fn onset.engine.helper.Desk.pick_app(mut d: onset.engine.helper.Desk, apps: 
     .Nothing
 }
 
-/// A service opens no page: its address could carry something out.
+/// Whether a service may have this done. What holds for one sentence has to hold for each part of it.
+priv fn may_be_done(words: str, is_careful: bool, has_others: bool, names_grok: bool, wants_kept: bool, zone: onset.engine.helper.agenda.Zone, now: u64) -> bool {
+    for it in onset.engine.helper.ask.steps.sentences(words, zone, now) {
+        let may = if is_careful { onset.engine.helper.ask.act.is_safe(it, zone.day(now)) } else { !opens_a_page(it) && onset.engine.helper.ask.act.may_do(it, has_others, names_grok, wants_kept) }
+        if !may { return false }
+    }
+    true
+}
+
+/// The lines that may be done, and those that may not.
+fn Lines.sorted(l: Lines, zone: onset.engine.helper.agenda.Zone, now: u64) -> (Vec<str>, Vec<str>) {
+    let some: Vec<str> = []
+    let refused: Vec<str> = []
+    if l.how is .Act { is_careful, has_others, names_grok, wants_kept } {
+        for it in l.all { if may_be_done(it, is_careful, has_others, names_grok, wants_kept, zone, now) { some.push(it.clone()) } else { refused.push(it.clone()) } }
+    }
+    (some, refused)
+}
+
+/// A service opens no address of its own: that could carry something out. The sites of `sites` are fixed.
 priv fn opens_a_page(sentence: str) -> bool { onset.engine.helper.ask.launch.understand(sentence) is .Some(.Page { .. }) || onset.engine.helper.ask.hand_over.for_another(sentence) is .Some(_) }
 
-/// The user said `words` to Onset. `service` is the name of the one that may answer questions.
-pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: str, choice: onset.core.settings.HelperSettings, service: Option<str>, zone: onset.engine.helper.agenda.Zone, now: u64) -> Order {
+/// The words of the user, a sentence of a service or one of several things: see `Desk.talked` in `steps`. `service` is the
+/// name of the one that may answer questions.
+fn onset.engine.helper.Desk.hear(mut d: onset.engine.helper.Desk, words: str, choice: onset.core.settings.HelperSettings, service: Option<str>, zone: onset.engine.helper.agenda.Zone, now: u64) -> Order {
     if d.keeps_draft(words) { return .Nothing }
     d.is_pointed_at = false
     if !std.mem.replace(mut d.ask.is_due, false) { d.ask.forced = .None }
@@ -719,7 +810,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     if is_said { d.ask.behind = .None }
     if d.agenda.choice != choice { d.agenda.choice = choice.clone() }
     if d.ask.forced is .Some(.Seeing { .. }) { return d.ask_service(words, service, earlier, zone, now) }
-    if d.ask.forced is .Some(.Act { is_careful, has_others, names_grok, wants_kept }) && (if is_careful { !onset.engine.helper.ask.act.is_safe(words, zone.day(now)) } else { opens_a_page(words) || !onset.engine.helper.ask.act.may_do(words, has_others, names_grok, wants_kept) }) { return d.ask_service(words, service, earlier, zone, now) }
+    if d.ask.forced is .Some(.Act { is_careful, has_others, names_grok, wants_kept }) && !may_be_done(words, is_careful, has_others, names_grok, wants_kept, zone, now) { return d.ask_service(words, service, earlier, zone, now) }
     if has_rung && is_heard(words) { return .Nothing }
     if unfinished is .Some(before) && now < before.until && d.finish(before.wish, words, zone, now) is .Some(order) { return order }
     // "Ask Grok Bot to check": what, only the service knows from what was said before.
@@ -790,6 +881,7 @@ pub fn onset.engine.helper.Desk.talked(mut d: onset.engine.helper.Desk, words: s
     if wish is .Question && onset.engine.helper.ask.rewrite.understand(words, !earlier.exchanges.is_empty() || d.ask.past.has_just_answered(now)) is .Some(wanted) { return d.rewrite(words, wanted.is_sure, service, earlier, zone, now) }
     if wish is .Question && earlier.rewrite is .Some(before) && service is .Some(name) && earlier.service == name && d.agenda.choice.read_window && onset.engine.helper.ask.rewrite.goes_on(words) { return d.ask_to_rewrite(before, words, name) }
     if wish is .Question && onset.engine.helper.ask.change.understand(words) is .Some(of_reminder) { return d.find_reminder(of_reminder, words, service, earlier, zone, now) }
+    if wish is .Question | .List(.Open) && d.pull_up(words, service, earlier, zone, now) is .Some(order) { return order }
     if wish is .Question && !onset.engine.helper.ask.last_shot.is_meant(words) && onset.engine.helper.ask.launch.understand(words) is .Some(opens) {
         match opens {
             .Page { address } => {
@@ -914,7 +1006,8 @@ pub fn onset.engine.helper.Desk.talk_part(mut d: onset.engine.helper.Desk, id: u
 /// Why the last question got no answer, once. It has nothing of what was said.
 pub fn onset.engine.helper.Desk.take_trouble(mut d: onset.engine.helper.Desk) -> Option<str> { d.ask.trouble.take() }
 
-pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done: Done, now: u64) {
+/// How one order went: see `Desk.talk_done` in `steps`.
+fn onset.engine.helper.Desk.order_done(mut d: onset.engine.helper.Desk, done: Done, now: u64) {
     if done is .Looked { id, found } && d.ask.asking is .Some(asking) && asking.id == id && asking.is_for_the_brief {
         let look = asking.look.clone()
         d.ask.asking = .None
@@ -922,6 +1015,8 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
         return
     }
     if !(done is .Answered { .. } | .NotAnswered { .. }) { d.ask.chat.is_order_out = false }
+    // It is on the screen, and needs no card.
+    if done is .AppOpened { return }
     // The card of an answer that came in parts stays, and the pointer may be on it.
     let has_grown = d.ask.card is .Some(old) && old.is_seen && old.until is .None && old.alert.mark is .Answer
     let again = ""
@@ -972,6 +1067,21 @@ pub fn onset.engine.helper.Desk.talk_done(mut d: onset.engine.helper.Desk, done:
             card(.Failed, onset.core.copy.ASK_EVENT_NOT_REMOVED, "")
         }
         .AppFailed => card(.Failed, onset.core.copy.ASK_APP_FAILED, "")
+        .AppOpened => return
+        .FileWent { how } => {
+            let .Some(it) = d.ask.opening.take() else { return }
+            let .Some(said) = onset.engine.helper.ask.files.went(it, how) else { return }
+            said
+        }
+        .Handled { how } => {
+            let .Some(it) = d.ask.doing.take() else { return }
+            onset.engine.helper.ask.running.handled(it, how)
+        }
+        .PaneOpened { opened } => {
+            let .Some(said) = onset.engine.helper.ask.panes.opened(if d.ask.switching { .Switch } else { .Page }, opened) else { return }
+            said
+        }
+        .DisplaySlept { slept } => if slept { return } else { card(.Failed, onset.core.copy.DISPLAY_FAILED, "") }
         .ShotSaved { path } => {
             d.ask.last_shot = .Some(path.clone())
             with_button(card(.Shot, onset.core.copy.ASK_SHOT_SAVED, ""), onset.core.copy.HELPER_SHOW, .Reveal { path: path.clone() })

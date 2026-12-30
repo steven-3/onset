@@ -1992,6 +1992,76 @@ pub fn ask_repeat_added(every: &str) -> String {
     format!("Added to Reminders, {every}.")
 }
 
+// Pulling things up on the Mac: files, apps that run, pages of System Settings, and several at once.
+pub const FILE_OPENED: &str = "is open";
+pub const FILE_SHOWN: &str = "is shown in the Finder";
+pub const FILE_SHOWN_ABOUT: &str =
+    "Buddy opens nothing that can run something or change your Mac. You can open it there.";
+pub const FILE_IN_FINDER: &str = "Show in Finder";
+pub const FILE_NONE: &str = "No such file found";
+pub const FILE_NONE_ABOUT: &str = "Buddy looks in your own folders, by name, kind and date.";
+pub const FOLDER_HOME: &str = "Home folder";
+pub const FOLDER_ICLOUD: &str = "iCloud Drive";
+pub const FOLDER_FAILED: &str = "The folder did not open";
+pub const APPS_NONE_OPEN: &str = "No app is open";
+pub const APP_IN_FRONT: &str = "In front";
+pub const APP_IS_HIDDEN: &str = "Hidden";
+pub const APP_ASKED_ABOUT: &str = "It is still open, and may ask you to save something.";
+pub const APP_KEPT: &str = "Buddy doesn’t quit that one";
+pub const OTHERS_HIDDEN: &str = "Everything else is hidden";
+pub const OTHERS_NONE: &str = "There is nothing else to hide";
+pub const WINDOW_MINIMIZED: &str = "The window is in the Dock";
+pub const PANE_FAILED: &str = "System Settings did not open";
+pub const PANE_SWITCH: &str = "Only you can switch that";
+pub const PANE_SWITCH_ABOUT: &str = "macOS lets no app do it. The page is open in System Settings.";
+pub const DISPLAY_FAILED: &str = "The screen did not go to sleep";
+pub const STEPS_WORKING: &str = "Working on it…";
+pub const STEPS_DONE: &str = "All done";
+pub const STEPS_NONE: &str = "None of it worked";
+pub const STEP_OPENED: &str = "Opened";
+pub const STEP_LEFT: &str = "Left half";
+pub const STEP_RIGHT: &str = "Right half";
+pub const STEP_DONE: &str = "Done";
+pub const STEP_NOT_DONE: &str = "Not done";
+pub const STEP_TWO: &str = "Side by side works with two apps";
+pub const STEP_ALONE: &str = "This needs a sentence of its own";
+
+pub fn file_failed(name: &str) -> String {
+    format!("“{name}” did not open")
+}
+
+pub fn file_none(name: &str) -> String {
+    format!("No file is called “{name}”")
+}
+
+pub fn app_quit(name: &str) -> String {
+    format!("{name} has quit")
+}
+
+pub fn app_asked(name: &str) -> String {
+    format!("{name} was asked to quit")
+}
+
+pub fn app_hidden(name: &str) -> String {
+    format!("{name} is hidden")
+}
+
+pub fn app_failed(name: &str) -> String {
+    format!("{name} did not do that")
+}
+
+pub fn apps_open(count: u64) -> String {
+    if count == 1 {
+        "One app is open".into()
+    } else {
+        format!("{count} apps are open")
+    }
+}
+
+pub fn steps_some(done: u64, all: u64) -> String {
+    format!("{done} of {all} done")
+}
+
 pub const CHANGE_NONE_ABOUT: &str = "It has to be in Apple’s Reminders, and not done yet.";
 pub const CHANGE_WHICH: &str = "Which one?";
 pub const CHANGE_NO_DAY: &str = "No day";

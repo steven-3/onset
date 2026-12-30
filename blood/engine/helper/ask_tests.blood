@@ -39,20 +39,74 @@ priv fn understood_by_buddy(words: str, now: u64) -> str {
             .AddAgainAndAgain => "event again and again"
         }
     }
+    if wish is .Question | .List(.Open) && pulled_up(words, now) is .Some(it) { return it }
     if wish is .Question && onset.engine.helper.ask.launch.understand(words) is .Some(opens) {
         return match opens {
             .Page { address } => "page $address"
             .App { name, is_sure, is_whole } => {
                 let found = onset.engine.helper.ask.launch.fitting(name, installed(), is_whole)
-                if found.len() == 1 { "app ${found[0].name}" } else if found.len() > 1 { "several" } else if is_sure { "no app $name" } else { "question" }
+                if found.len() == 1 { "app ${found[0].name}" } else if found.len() > 1 { "several" } else if onset.engine.helper.ask.sites.of_name(name) is .Some(page) { "page ${page.address}" } else if is_sure { "no app $name" } else if onset.engine.helper.ask.files.unnamed(words) is .Some(it) { "file? ${file_said(it)}" } else { "question" }
             }
         }
     }
     told(wish, now)
 }
 
+/// As `Desk.pull_up` takes them.
+priv fn pulled_up(words: str, now: u64) -> Option<str> {
+    if onset.engine.helper.ask.running.understand(words) is .Some(it) {
+        return .Some(match it {
+            .List => "list the apps"
+            .HideOthers { keeps } => if keeps.is_empty() { "hide the others" } else { "hide all but $keeps" }
+            .One { does, name } => {
+                let verb = match does {
+                    .Hide => "hide"
+                    .Minimize => "minimize"
+                    .Quit => "quit"
+                }
+                // The words are a question again where no app that runs has this name.
+                let open = [onset.engine.helper.ask.running.Running { name: app.name.clone(), file: app.file.clone(), path: app.path.clone() } for app in installed()]
+                if name.is_empty() { verb } else if onset.engine.helper.ask.running.fitting(name, open).len() == 1 { "$verb $name" } else { "question" }
+            }
+        })
+    }
+    if onset.engine.helper.ask.panes.understand(words) is .Some(it) {
+        return .Some(match it {
+            .SleepDisplay => "screen to sleep"
+            .Open { page, is_switch } => if is_switch { "switch $page" } else { "settings $page" }
+        })
+    }
+    if onset.engine.helper.ask.files.understand(words, london(), now) is .Some(it) {
+        return .Some(match it {
+            .Folder(place) => "folder ${std.json.encode(place).replace("\"", "")}"
+            .File(wish) => "file ${file_said(wish)}"
+        })
+    }
+    if onset.engine.helper.ask.sites.goes_and_looks(words) is .Some(page) { return .Some("page ${page.address}") }
+    if onset.engine.helper.ask.steps.plan(words, london(), now) is .Some(it) {
+        let all = std.text.join([if part.to is .Some(to) { "${part.words} ${if to is .Left { "left" } else { "right" }}" } else { part.words.clone() } for part in it.parts], " + ")
+        return .Some(if it.is_side_by_side { "$all beside" } else { all })
+    }
+    if onset.engine.helper.ask.sites.understand(words) is .Some(page) { return .Some("page ${page.address}") }
+    .None
+}
+
+/// "budget .xlsx", "latest downloaded", "taxes folder"
+priv fn file_said(it: onset.engine.helper.ask.files.Wish) -> str {
+    let all: Vec<str> = it.wanted.clone()
+    if it.is_latest { all.push("latest") }
+    if !it.search.endings.is_empty() { all.push(".${it.search.endings[0]}") }
+    if it.search.only_folders { all.push("folder") }
+    if it.is_download { all.push("downloaded") }
+    if it.search.by is .Changed { all.push("changed") }
+    if !(it.search.place is .Anywhere) { all.push("in ${std.json.encode(it.search.place)}") }
+    if it.search.from > 0 { all.push("since ${moment(onset.engine.helper.ask.when.Due { at: it.search.from, whole_day: true }, TEN, london())}") }
+    if it.is_shown { all.push("shown") }
+    std.text.join(all, " ").replace("\"", "")
+}
+
 priv fn installed() -> Vec<onset.engine.helper.ask.launch.App> {
-    [onset.engine.helper.ask.launch.App { name: name.clone(), file: name.clone(), path: "/Applications/$name.app" } for name in ["1Password", "Calendar", "Chrome Remote Uninstaller", "FaceTime", "Finder", "Google Chrome", "Google Drive", "Mail", "Messages", "Microsoft Word", "Music", "Notes", "OpenVPN Connect", "Photos", "Reminders", "Safari", "Spotify", "System Settings", "T3 Code (Nightly)", "Terminal", "Visual Studio Code"]]
+    [onset.engine.helper.ask.launch.App { name: name.clone(), file: name.clone(), path: "/Applications/$name.app" } for name in ["1Password", "Calendar", "Chrome Remote Uninstaller", "FaceTime", "Finder", "Google Chrome", "Google Drive", "Mail", "Messages", "Microsoft Word", "Music", "Notes", "OpenVPN Connect", "Photos", "Reminders", "Safari", "Slack", "Spotify", "System Settings", "T3 Code (Nightly)", "Terminal", "Visual Studio Code", "Zoom"]]
 }
 
 priv fn on_calendar(event: onset.engine.helper.ask.event.Event, now: u64) -> str {
@@ -107,7 +161,7 @@ priv fn told(wish: onset.engine.helper.ask.wish.Wish, now: u64) -> str {
 /// What `wish` takes for a question, and what is an order here.
 priv fn is_order_here(words: str) -> bool {
     match words {
-        "stop the timer" | "open safari" | "open my mail" => true
+        "stop the timer" | "open safari" | "open my mail" | "what's open" => true
         _ => false
     }
 }
@@ -144,7 +198,7 @@ test "every wording means what it should" {
         let shared = std.sys.Fs.read_text("../crates/inflect-engine/src/helper/ask/wordings.txt")?
         all.push(wrong(shared, 400, understood))
         // The other words take nothing away from what these mean.
-        all.push(wrong(shared, 400, { words, now => if is_order_here(onset.core.chars.lowercase(onset.core.strings.trim_end_set(words, ".?!").to_owned())) { "question" } else { understood_by_buddy(words, now) } }))
+        all.push(wrong(shared, 400, { words, now => if is_order_here(onset.core.chars.lowercase(onset.core.strings.trim_end_set(words, ".?!").to_owned()).replace("’", "'")) { understood(words, now) } else { understood_by_buddy(words, now) } }))
         all.push(wrong(std.sys.Fs.read_text("engine/helper/ask/wordings.txt")?, 100, understood_by_buddy))
         if !all.is_empty() { std.sys.Stdio.eprintln(all) }
         assert all.is_empty()
@@ -155,7 +209,9 @@ test "no part of a sentence is trouble" {
     provide { std.sys.Host } {
         for file in ["../crates/inflect-engine/src/helper/ask/wordings.txt", "engine/helper/ask/wordings.txt"] {
             for line in std.sys.Fs.read_text(file)?.lines() {
-                let words = onset.engine.helper.ask.words.words_of(line)
+                // Behind the sign stands what it means, and nobody says that.
+                let said = if (try std.text.split_once(line, " = ")) is .Ok(pair) { pair.before.clone() } else { line.clone() }
+                let words = onset.engine.helper.ask.words.words_of(said)
                 for from in 0..words.len() { for to in from + 1..=words.len() { assert !understood_by_buddy(onset.engine.helper.ask.words.written(words[from..to]), TEN).is_empty() } }
             }
         }

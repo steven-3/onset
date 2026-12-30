@@ -14,8 +14,8 @@ protocol MacSource: AnyObject {
     func play(_ play: FfiPlay) async -> FfiPlayed
     /// Nil when Spotify is to play it and needs its link first.
     func play(_ song: FfiSong) async -> FfiPlayed?
-    /// Moves the window in front, or that of an app that runs.
-    func arrange(_ to: FfiWindowPlace, of app: String) async -> FfiArranged
+    /// Moves the window in front, or that of an app that runs, by its name or its path. `waits`: its window may still come.
+    func arrange(_ to: FfiWindowPlace, of app: String, waits: Bool) async -> FfiArranged
 }
 
 /// All of it is public API and needs no permission, but for the music, see `MusicApps`.
@@ -36,7 +36,7 @@ final class ThisMac: MacSource {
 
     func play(_ play: FfiPlay) async -> FfiPlayed { await music.play(play) }
     func play(_ song: FfiSong) async -> FfiPlayed? { await music.play(song) }
-    func arrange(_ to: FfiWindowPlace, of app: String) async -> FfiArranged { await FrontWindow.arrange(to, of: app) }
+    func arrange(_ to: FfiWindowPlace, of app: String, waits: Bool) async -> FfiArranged { await FrontWindow.arrange(to, of: app, waits: waits) }
 
     nonisolated static func wanted(_ turn: FfiTurn, from now: FfiVolume) -> FfiVolume {
         FfiVolume(percent: turn.to ?? UInt64(min(100, max(0, Int64(now.percent) + turn.by))), isMuted: turn.isMuted ?? now.isMuted)

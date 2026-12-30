@@ -11,6 +11,7 @@ public enum FfiShow: Hashable, Sendable {
     case mac(FfiShownMac)
     case brief(FfiShownBrief)
     case board(FfiShownBoard)
+    case files(FfiShownFiles)
 }
 
 extension FfiShow: Decodable {
@@ -26,6 +27,7 @@ extension FfiShow: Decodable {
         case "Mac": self = .mac(try it.field("0"))
         case "Brief": self = .brief(try it.field("0"))
         case "Board": self = .board(try it.field("0"))
+        case "Files": self = .files(try it.field("0"))
         default: throw it.unknown
         }
     }
@@ -43,6 +45,7 @@ extension FfiShow: Encodable {
         case .mac(let it): try encoder.variant("Mac") { try $0.put("0", it) }
         case .brief(let it): try encoder.variant("Brief") { try $0.put("0", it) }
         case .board(let it): try encoder.variant("Board") { try $0.put("0", it) }
+        case .files(let it): try encoder.variant("Files") { try $0.put("0", it) }
         }
     }
 }
@@ -203,6 +206,23 @@ public struct FfiShownDictations: Hashable, Sendable, Codable {
         public var label: String
     }
     public var all: [Dictation]
+}
+
+/// Files of this Mac that fit, to pick one from.
+public struct FfiShownFiles: Hashable, Sendable, Codable {
+    public struct Row: Hashable, Sendable, Codable {
+        /// For `FfiHelperDesk.pickRow`.
+        public var id: UInt64
+        public var name: String
+        public var folder: String
+        public var day: String
+        public var label: String
+        /// Of the sign that shows it in the Finder.
+        public var showLabel: String
+    }
+    public var rows: [Row]
+    /// "3 more", or empty.
+    public var note: String
 }
 
 /// How this Mac is, as bars.

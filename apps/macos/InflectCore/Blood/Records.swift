@@ -716,6 +716,69 @@ public struct FfiApp: Hashable, Sendable, Codable {
     }
 }
 
+/// What Spotlight is asked for, in the folders of the user alone. Made by blood/engine/helper/ask/files.blood.
+public struct FfiFileSearch: Hashable, Sendable, Codable {
+    /// The name has one of each of these in it.
+    public var names: [[String]]
+    /// How the name ends, one of them. Empty for every kind.
+    public var endings: [String]
+    public var onlyFolders: Bool
+    public var place: FfiFolder
+    public var by: FfiFileTime
+    /// 0 for any time.
+    public var from: UInt64
+    public var until: UInt64
+
+    public init(names: [[String]] = [], endings: [String] = [], onlyFolders: Bool = false, place: FfiFolder = .anywhere, by: FfiFileTime = .used, from: UInt64 = 0, until: UInt64 = 9_007_199_254_740_991) {
+        (self.names, self.endings, self.onlyFolders, self.place, self.by, self.from, self.until) = (names, endings, onlyFolders, place, by, from, until)
+    }
+}
+
+public enum FfiFolder: String, Hashable, Sendable, Codable {
+    case anywhere = "Anywhere", home = "Home", downloads = "Downloads", documents = "Documents", desktop = "Desktop", pictures = "Pictures"
+    case movies = "Movies", music = "Music", iCloud = "ICloud", applications = "Applications"
+}
+
+public enum FfiFileTime: String, Hashable, Sendable, Codable { case added = "Added", changed = "Changed", used = "Used" }
+
+/// A file as Spotlight knows it.
+public struct FfiFile: Hashable, Sendable, Codable {
+    public var path: String
+    /// Its type and all that this is a kind of.
+    public var types: [String]
+    public var added: UInt64?
+    public var changed: UInt64?
+    public var used: UInt64?
+    public var uses: UInt64
+    /// It came from the web.
+    public var isDownload: Bool
+
+    public init(path: String, types: [String], added: UInt64? = nil, changed: UInt64? = nil, used: UInt64? = nil, uses: UInt64 = 0, isDownload: Bool = false) {
+        (self.path, self.types, self.added, self.changed, self.used, self.uses, self.isDownload) = (path, types, added, changed, used, uses, isDownload)
+    }
+}
+
+public enum FfiFileWent: String, Hashable, Sendable, Codable { case opened = "Opened", shown = "Shown", failed = "Failed" }
+
+/// An app that runs and has its place in the Dock.
+public struct FfiRunning: Hashable, Sendable, Codable {
+    public var name: String
+    /// Its file, without its ending.
+    public var file: String
+    public var path: String
+    public var isInFront: Bool
+    public var isHidden: Bool
+
+    public init(name: String, file: String, path: String, isInFront: Bool = false, isHidden: Bool = false) {
+        (self.name, self.file, self.path, self.isInFront, self.isHidden) = (name, file, path, isInFront, isHidden)
+    }
+}
+
+public enum FfiAppDo: String, Hashable, Sendable, Codable { case hide = "Hide", minimize = "Minimize", quit = "Quit" }
+
+/// `waits`: it was asked to quit and is still open.
+public enum FfiAppWent: String, Hashable, Sendable, Codable { case done = "Done", waits = "Waits", failed = "Failed" }
+
 public struct FfiHelperTimer: Hashable, Sendable, Codable {
     public var id: UInt64
     public var name: String
@@ -2445,6 +2508,12 @@ public enum FfiTalkDone: Hashable, Sendable {
     case eventFailed
     case eventRemoved(removed: Bool)
     case appFailed
+    case appOpened
+    /// After `FfiTalkOrder.openFile` and `openFolder`.
+    case fileWent(FfiFileWent)
+    case handled(FfiAppWent)
+    case paneOpened(Bool)
+    case displaySlept(Bool)
     case shotSaved(path: String)
     case shotCopied
     case shotCancelled
@@ -2475,6 +2544,11 @@ extension FfiTalkDone: Decodable {
         case "EventFailed": self = .eventFailed
         case "EventRemoved": self = .eventRemoved(removed: try it.field("removed"))
         case "AppFailed": self = .appFailed
+        case "AppOpened": self = .appOpened
+        case "FileWent": self = .fileWent(try it.field("how"))
+        case "Handled": self = .handled(try it.field("how"))
+        case "PaneOpened": self = .paneOpened(try it.field("opened"))
+        case "DisplaySlept": self = .displaySlept(try it.field("slept"))
         case "ShotSaved": self = .shotSaved(path: try it.field("path"))
         case "ShotCopied": self = .shotCopied
         case "ShotCancelled": self = .shotCancelled
@@ -2505,6 +2579,11 @@ extension FfiTalkDone: Encodable {
         case .eventFailed: try encoder.plain("EventFailed")
         case let .eventRemoved(removed): try encoder.variant("EventRemoved") { try $0.put("removed", removed) }
         case .appFailed: try encoder.plain("AppFailed")
+        case .appOpened: try encoder.plain("AppOpened")
+        case .fileWent(let how): try encoder.variant("FileWent") { try $0.put("how", how) }
+        case .handled(let how): try encoder.variant("Handled") { try $0.put("how", how) }
+        case .paneOpened(let opened): try encoder.variant("PaneOpened") { try $0.put("opened", opened) }
+        case .displaySlept(let slept): try encoder.variant("DisplaySlept") { try $0.put("slept", slept) }
         case let .shotSaved(path): try encoder.variant("ShotSaved") { try $0.put("path", path) }
         case .shotCopied: try encoder.plain("ShotCopied")
         case .shotCancelled: try encoder.plain("ShotCancelled")
@@ -2637,8 +2716,20 @@ public enum FfiTalkOrder: Hashable, Sendable {
     case play(FfiPlay)
     /// For Spotify without a link, `FfiHelperDesk.findTrack` comes first.
     case playSong(FfiSong)
-    /// Without `app` the window in front.
-    case arrange(to: FfiWindowPlace, app: String)
+    /// Without `app` the window in front. `app` can be a path. `waits`: it was just opened, and its window may still come.
+    case arrange(to: FfiWindowPlace, app: String, waits: Bool = false)
+    /// Asks Spotlight, and `FfiHelperDesk.pickFile` gets what it finds.
+    case findFiles(FfiFileSearch)
+    /// One of those that were found. `shows`: in the Finder, and it is not opened.
+    case openFile(path: String, shows: Bool)
+    case openFolder(FfiFolder)
+    /// The apps that run, without Onset, for `FfiHelperDesk.pickRunning`.
+    case findRunning
+    /// Some of those that were listed.
+    case handle(FfiAppDo, paths: [String])
+    /// Of System Settings.
+    case openPane(page: String)
+    case sleepDisplay
     /// For `Engine.look`, and its `id` comes back with what was found.
     case look(id: UInt64, of: FfiLook)
     /// For `FfiEngine.selection`, and `FfiHelperDesk.takeSelection` gets what it finds.
@@ -2668,7 +2759,14 @@ extension FfiTalkOrder: Decodable {
         case "Turn": self = .turn(try it.field("0"))
         case "Play": self = .play(try it.field("0"))
         case "PlaySong": self = .playSong(try it.field("0"))
-        case "Arrange": self = .arrange(to: try it.field("to"), app: try it.maybe("app") ?? "")
+        case "Arrange": self = .arrange(to: try it.field("to"), app: try it.maybe("app") ?? "", waits: try it.maybe("waits") ?? false)
+        case "FindFiles": self = .findFiles(try it.field("0"))
+        case "OpenFile": self = .openFile(path: try it.field("path"), shows: try it.field("shows"))
+        case "OpenFolder": self = .openFolder(try it.field("place"))
+        case "FindRunning": self = .findRunning
+        case "Handle": self = .handle(try it.field("does"), paths: try it.field("paths"))
+        case "OpenPane": self = .openPane(page: try it.field("page"))
+        case "SleepDisplay": self = .sleepDisplay
         case "Look": self = .look(id: try it.field("id"), of: try it.field("of"))
         case "ReadSelection": self = .readSelection
         case "Replace": self = .replace(place: try it.field("place"), old: try it.field("old"), text: try it.field("text"))
