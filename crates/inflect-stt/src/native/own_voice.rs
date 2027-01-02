@@ -145,8 +145,9 @@ impl VoiceModel {
     }
 
     fn speakers(&self, cancel: &CancelToken) -> Result<Speakers> {
-        let mut options = DiarizeSessionOptions::default();
-        options.n_threads = i32::from(self.slow);
+        let options = DiarizeSessionOptions {
+            n_threads: i32::from(self.slow),
+        };
         let mut session = self
             .model
             .diarize_session_with(&options)
