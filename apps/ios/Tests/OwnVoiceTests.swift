@@ -148,5 +148,16 @@ struct VoiceprintsTests {
         prints.forget()
         #expect(prints.load().isEmpty && !FileManager.default.fileExists(atPath: prints.file.path))
     }
+
+    @Test func aTelevisionThatTalksAloneIsNotLearned() {
+        defer { prints.forget() }
+        let (user, television): ([Float], [Float]) = ([1, 0], [0, 1])
+        prints.add(television)
+        prints.add(user)
+        #expect(prints.load() == [user], "the first two are not alike")
+        prints.add(user)
+        for _ in 0..<6 { prints.add(television) }
+        #expect(prints.load() == [user, user])
+    }
 }
 #endif

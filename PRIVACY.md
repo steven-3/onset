@@ -23,7 +23,7 @@ On Windows, Onset reads no browser window at all for this, because Chrome does n
 
 ## The text you just dictated
 
-For up to three minutes after a paste, Onset looks at the words it typed and up to about 100 characters on each side, to see whether you correct the spelling of a name. It keeps only the pair it learned, such as "Katelyn" and "Kaitlyn", in your Vocabulary. Settings > General > **Learn from your corrections** turns that off.
+For up to three minutes after a paste, Onset looks at the words it typed and up to about 100 characters on each side, to see whether you correct the spelling of a name. It keeps only the pair it learned, such as "Katelyn" and "Kaitlyn", in your Vocabulary. On Windows it has to read the field from its beginning to find the cursor, up to 20,000 characters, about once a second. It uses only the part around the words it typed and keeps the rest nowhere. Settings > General > **Learn from your corrections** turns that off.
 
 It also reads the name of the app in front, the title of its window and in a browser the site of the page, to choose a style, and the names of the other apps that run, to spell them. The name on your account on this Mac is used to spell it under a mail. None of that is kept beyond the style and the app a dictation in History was written for.
 

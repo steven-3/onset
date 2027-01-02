@@ -148,7 +148,7 @@ pub fn SettingDescriptor.help_on(d: SettingDescriptor, platform: SettingPlatform
     if platform is .Windows {
         if d.id == "mode" { return "The mode for every app that has no style of its own." }
         if about_history { return "Your history is stored on this PC." }
-        if d.id == "read_screen" { return "Spells names the way your window shows them, except in browsers. What Onset reads never leaves this PC." }
+        if d.id == "read_screen" { return "Spells names the way your window shows them, except in browsers. Reading happens on this PC." }
         if d.id == "app_styles.enabled" { return "Mail, chat and code apps get their own style. Other apps use your selected mode." }
     }
     d.help.clone()

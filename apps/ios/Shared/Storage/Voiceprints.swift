@@ -8,6 +8,8 @@ struct Voiceprints {
     /// From so many dictations on the user is known.
     nonisolated static let enough = 2
     private static let most = 6
+    /// As alike as `VoiceListener` wants the loudest voice to be.
+    private static let alike: Float = 0.35
 
     let file: URL
     init(file: URL = AppGroup.folder.appending(path: "own-voice.json")) { self.file = file }
@@ -16,8 +18,14 @@ struct Voiceprints {
         (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([[Float]].self, from: $0) } ?? []
     }
 
+    /// A television that talks alone is one voice too. So the first two have to be alike, or the older
+    /// one goes, and from then on only a voice like a known one is taken.
     func add(_ voice: [Float]) {
-        guard let data = try? JSONEncoder().encode((load() + [voice]).suffix(Self.most)),
+        let known = load()
+        let isAlike = known.contains { SpeakerModel.likeness($0, voice) >= Self.alike }
+        guard isAlike || known.count < Self.enough else { return }
+        let kept = isAlike ? known : []
+        guard let data = try? JSONEncoder().encode((kept + [voice]).suffix(Self.most)),
               (try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
         else { return }
         var (file, rules) = (file, URLResourceValues())

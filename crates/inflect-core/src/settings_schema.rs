@@ -173,7 +173,7 @@ impl SettingDescriptor {
                 "Your history is stored on this PC."
             }
             (SettingPlatform::Windows, "read_screen") => {
-                "Spells names the way your window shows them, except in browsers. What Onset reads never leaves this PC."
+                "Spells names the way your window shows them, except in browsers. Reading happens on this PC."
             }
             (SettingPlatform::Windows, "app_styles.enabled") => {
                 "Mail, chat and code apps get their own style. Other apps use your selected mode."
