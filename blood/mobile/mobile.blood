@@ -40,6 +40,18 @@ pub struct RewriteRequest {
     pub source: str
 }
 
+/// The text around the cursor right after a dictation went in, and as it is now.
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct FieldEdit {
+    pub vocabulary: Vec<Term>
+    pub inserted: str
+    pub before: str
+    pub after: str
+    pub before_now: str
+    pub after_now: str
+}
+
 @derive(std.Json, Eq)
 pub struct Correction {
     pub heard: str
@@ -74,6 +86,9 @@ pub struct SharedWords {
     pub delete: str
     pub fix_word: str
     pub what_you_said: str
+    /// Before a word that Onset learned by itself.
+    pub learned: str
+    pub undo: str
     /// The names of two groups of settings.
     pub dictation: str
     pub history: str
@@ -111,6 +126,8 @@ pub fn words() -> SharedWords {
         delete: onset.core.copy.DELETE
         fix_word: onset.core.copy.HISTORY_FIX
         what_you_said: onset.core.copy.HISTORY_RAW
+        learned: onset.core.copy.WORD_LEARNED
+        undo: onset.core.copy.UNDO
         dictation: onset.core.settings_schema.SettingGroup.Dictation.label()
         history: onset.core.settings_schema.SettingGroup.History.label()
     }
@@ -139,6 +156,53 @@ pub fn learn_correction(inserted: str, edited: str) -> Option<Correction> {
     }
 }
 
+/// The entry of the vocabulary that is new, or has more in it, when the user has put a name right in what
+/// was inserted and gone on. iOS shows a keyboard only some of the field, so a word at the edge of it may
+/// be half a word and teaches nothing.
+pub fn learn_from_field(edit: FieldEdit) -> Option<Term> {
+    let .Some(watched) = onset.text.learn.watch.Watched.find(edit.inserted, field(edit.before, edit.after)) else { return .None }
+    let now = field(edit.before_now, edit.after_now)
+    let was = onset.core.strings.words("${edit.before}${edit.after}")
+    let is = onset.core.strings.words(now.text)
+    if is.len() == 0 { return .None }
+    let (first, last) = (is[0].to_owned(), is[is.len() - 1].to_owned())
+    if was.any({ word => word != first && word.ends_with(first) }) {
+        now.start += 1
+        if now.cursor is .Some(at) { now.cursor = .Some(at + 1) }
+    }
+    if was.any({ word => word != last && word.starts_with(last) }) { now.at_end = false }
+    let .There(noticed) = watched.look(now, 0) else { return .None }
+    for one in noticed {
+        if !one.is_spelling { continue }
+        let entries = edit.vocabulary.map({ term => entry(term) })
+        let .Some(learned) = onset.text.learn.teach.teach(mut entries, one.correction, edit.inserted) else { continue }
+        let .Some(at) = entries.find_index({ entry => entry.id == learned.entry_id }) else { continue }
+        // An ordinary word too ("mark" for "Marc"). The iPhone keeps no note of where it is the name.
+        if entries[at].in_names.len() > 0 { continue }
+        return .Some(Term { id: entries[at].id.text.clone(), term: entries[at].term.clone(), heard_as: entries[at].heard_as.clone() })
+    }
+    .None
+}
+
+/// What the keyboard sees of a field, with the cursor between the two.
+priv fn field(before: str, after: str) -> onset.core.ports.FieldText {
+    let cursor: u64 = 0
+    for c in before.chars() { cursor += if c > 0xffff { 2 } else { 1 } }
+    onset.core.ports.FieldText { text: "$before$after", start: 0, at_end: true, cursor: .Some(cursor) }
+}
+
+priv fn entry(term: Term) -> onset.core.vocab.VocabEntry {
+    onset.core.vocab.VocabEntry {
+        id: onset.core.ids.VocabId { text: term.id.clone() }
+        term: term.term.clone()
+        heard_as: term.heard_as.clone()
+        source: .Manual
+        enabled: true
+        hits: 0
+        in_names: []
+    }
+}
+
 /// What an engine is built from.
 @derive(std.Json, Eq)
 @std.Json(rename_all: "camelCase")
@@ -157,18 +221,7 @@ pub struct TextEngine {
 }
 
 pub fn TextEngine.new(setup: Setup) -> TextEngine {
-    let vocabulary: Vec<onset.core.vocab.VocabEntry> = []
-    for t in setup.vocabulary {
-        vocabulary.push(onset.core.vocab.VocabEntry {
-            id: onset.core.ids.VocabId { text: t.id.clone() }
-            term: t.term.clone()
-            heard_as: t.heard_as.clone()
-            source: .Manual
-            enabled: true
-            hits: 0
-            in_names: []
-        })
-    }
+    let vocabulary = setup.vocabulary.map({ term => entry(term) })
     let matcher = onset.text.vocab.VocabMatcher.compile(vocabulary)
     TextEngine { vocabulary, matcher, formatting: onset.text.smart.Formatting.for_language(setup.smart_formatting, setup.language) }
 }

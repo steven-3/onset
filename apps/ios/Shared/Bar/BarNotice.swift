@@ -49,7 +49,11 @@ struct BarNotice: View {
     }
 
     private static func color(of notice: Notice) -> Color {
-        if case .wordsSafe = notice { Palette.barMuted } else { Palette.barWarning }
+        switch notice {
+        case .wordsSafe: Palette.barMuted
+        case .learned: Palette.barSuccess
+        default: Palette.barWarning
+        }
     }
 }
 

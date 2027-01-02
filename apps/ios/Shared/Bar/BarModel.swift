@@ -24,6 +24,7 @@ final class BarModel {
         /// What the app heard for a keyboard that is gone.
         var unclaimed: () -> LeftWords? = { nil }
         var preferences = Preferences()
+        var vocabulary = Vocabulary()
         var clock: any BarClock = SystemClock()
         var leftovers = Leftovers.shared
         var microphoneNeverAsked: () -> Bool = { false }
@@ -107,6 +108,7 @@ final class BarModel {
     @ObservationIgnored private var left: LeftWords?
     @ObservationIgnored var isVoiceOverRunning = false
     @ObservationIgnored var isPressed = false
+    @ObservationIgnored var followed: FollowedText?
     /// An earlier dictation still giving its last words. The next one waits for it.
     @ObservationIgnored var leaving: Take?
     /// The tap that is not answered yet, and when somebody was asked to listen for it.
@@ -150,6 +152,7 @@ final class BarModel {
         case .fieldChanged:
             if privateOffer?.mayGo(into: parts.field) == false { isChoosingMode = false }
             lookAtField()
+            lookForName()
         }
     }
 
@@ -178,6 +181,7 @@ final class BarModel {
         isChoosingMode = false
         isTyping = false
         writing = nil
+        followed = nil
         alarms.clear(allBut: .result)
         switch state {
         case .opening, .listening:
@@ -266,6 +270,8 @@ final class BarModel {
             leave(.typedOver)
         case .finishing:
             if let take, take.heard != nil { typeOverCleaning(take) } else { leave(.typedOver) }
+        // It came because somebody goes on typing, and is there to be read.
+        case .notice(.learned, _): break
         case .inserted, .undoable, .cancelled, .notice:
             endStepBack()
         case .rest, .fullAccessSteps: break

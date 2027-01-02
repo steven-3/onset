@@ -52,6 +52,21 @@ public struct RewriteRequest: Codable, Hashable, Sendable {
     }
 }
 
+/// The text around the cursor right after a dictation went in, and as it is now.
+public struct FieldEdit: Codable, Hashable, Sendable {
+    public var vocabulary: [Term]
+    public var inserted: String
+    public var before: String
+    public var after: String
+    public var beforeNow: String
+    public var afterNow: String
+
+    public init(vocabulary: [Term], inserted: String, before: String, after: String, beforeNow: String, afterNow: String) {
+        (self.vocabulary, self.inserted) = (vocabulary, inserted)
+        (self.before, self.after, self.beforeNow, self.afterNow) = (before, after, beforeNow, afterNow)
+    }
+}
+
 public struct Correction: Codable, Hashable, Sendable {
     public var heard: String
     public var term: String
@@ -86,6 +101,9 @@ public struct SharedWords: Codable, Hashable, Sendable {
     public var delete = ""
     public var fixWord = ""
     public var whatYouSaid = ""
+    /// Before a word that Onset learned by itself.
+    public var learned = ""
+    public var undo = ""
     /// The names of two groups of settings.
     public var dictation = ""
     public var history = ""
@@ -109,6 +127,16 @@ public func learnCorrection(inserted: String, edited: String) -> Correction? {
         }
     }
     return found ?? nil
+}
+
+/// The entry of the vocabulary that is new, or has more in it, when the user has put a name right in
+/// what was inserted and gone on.
+public func learnFromField(edit: FieldEdit) -> Term? {
+    guard let json = try? JSONEncoder().encode(edit) else { return nil }
+    let learned: Term?? = lend(String(decoding: json, as: UTF8.self)) { json, length in
+        answer { onset_mobile_learn_from_field(json, length, $0) }
+    }
+    return learned ?? nil
 }
 
 /// Turns what the recognizer heard into the text to insert. Built once per vocabulary change, and

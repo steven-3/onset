@@ -29,6 +29,7 @@ struct KeyboardSettings: View {
             }
             Section {
                 SettingSwitch("live_words_in_field", isOn: $settings.liveWordsInField)
+                SettingSwitch("learn_from_edits", isOn: $settings.learnFromEdits).disabled(!settings.saveHistory)
                 SettingSwitch("auto_correction", isOn: $settings.autoCorrection)
                 SettingSwitch("auto_capitalization", isOn: $settings.autoCapitalization)
                 SettingSwitch("key_clicks", isOn: $settings.keyClicks)

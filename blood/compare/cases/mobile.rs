@@ -2,7 +2,7 @@ use crate::table::Module;
 use crate::text_accept::edited;
 use crate::text_vocab::vocabulary_for;
 
-use inflect_mobile::{CleanText, Correction, RewriteRequest, Term, TextEngine, learn_correction, modes, setting_labels, words};
+use inflect_mobile::{CleanText, Correction, FieldEdit, RewriteRequest, Term, TextEngine, learn_correction, learn_from_field, modes, setting_labels, words};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -66,6 +66,30 @@ struct Edit {
     edited: String,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Field {
+    vocabulary: Vec<Word>,
+    inserted: String,
+    before: String,
+    after: String,
+    before_now: String,
+    after_now: String,
+}
+
+fn learned(field: &Field) -> Value {
+    let vocabulary = field.vocabulary.iter().map(|word| Term { id: word.id.clone(), term: word.term.clone(), heard_as: word.heard_as.clone() });
+    let edit = FieldEdit {
+        vocabulary: vocabulary.collect(),
+        inserted: field.inserted.clone(),
+        before: field.before.clone(),
+        after: field.after.clone(),
+        before_now: field.before_now.clone(),
+        after_now: field.after_now.clone(),
+    };
+    learn_from_field(edit).map_or(Value::Null, |term| json!({ "id": term.id, "term": term.term, "heardAs": term.heard_as }))
+}
+
 fn fixed() -> Value {
     let words = words();
     json!({
@@ -74,7 +98,7 @@ fn fixed() -> Value {
             "copiedToClipboard": words.copied_to_clipboard, "notPasted": words.not_pasted, "cancelled": words.cancelled,
             "historyOff": words.history_off, "historyEmpty": words.history_empty, "searchHistory": words.search_history,
             "today": words.today, "yesterday": words.yesterday, "copy": words.copy, "copied": words.copied,
-            "delete": words.delete, "fixWord": words.fix_word, "whatYouSaid": words.what_you_said,
+            "delete": words.delete, "fixWord": words.fix_word, "whatYouSaid": words.what_you_said, "learned": words.learned, "undo": words.undo,
             "dictation": words.dictation, "history": words.history,
         },
         "modes": modes().into_iter().map(|mode| json!({
@@ -115,4 +139,30 @@ pub fn cases(module: &mut Module) {
     module.case("learn", edits, |edit| {
         learn_correction(edit.inserted.clone(), edit.edited.clone()).map(|Correction { heard, term }| json!({ "heard": heard, "term": term }))
     });
+
+    // A name misheard, and put right or changed in some other way, with the cursor anywhere.
+    let names = [("Katelyn", "Kaitlyn"), ("Jon", "John"), ("Mark", "Marc"), ("Steven", "Stephen"), ("kubernetes", "Kubernetes")];
+    let places = texts.iter().filter(|text| text.len() < 400).take(10_000);
+    let fields: Vec<Field> = places
+        .map(|text| {
+            let (heard, meant) = *random.pick(&names);
+            let (start, end) = text.split_at(text.find(' ').unwrap_or(text.len()));
+            let inserted = format!("{start} {heard}{end}");
+            let now = format!("{start} {meant}{}", if random.one_in(4) { edited(end, 1, &mut random) } else { end.to_owned() });
+            let cut = now.char_indices().map(|(at, _)| at).nth(random.below(now.chars().count())).unwrap_or(0);
+            let (before_now, after_now) = if random.one_in(3) { now.split_at(cut) } else { (now.as_str(), "") };
+            let hidden = if random.one_in(6) { before_now.char_indices().nth(random.below(9)).map_or(0, |(at, _)| at) } else { 0 };
+            let vocabulary = vocabulary_for(text, &mut random);
+            let vocabulary = vocabulary.into_iter().map(|entry| Word { id: entry.id.0, term: entry.term, heard_as: entry.heard_as });
+            Field {
+                vocabulary: vocabulary.collect(),
+                before: inserted.clone(),
+                inserted,
+                after: String::new(),
+                before_now: before_now[hidden..].to_owned(),
+                after_now: after_now.to_owned(),
+            }
+        })
+        .collect();
+    module.case("field", fields, learned);
 }

@@ -97,6 +97,7 @@ A dark capsule, 48 high, the same in light and dark, wherever it shows. On the M
 - **Rewriting:** the bars settle to 4 high in `bar_muted`, with "Cleaning up".
 - **Done:** a check in `bar_success` and "Added to Notes". It leaves after 0.9 s.
 - **Learned (Mac):** a check in `bar_success`, "Learned Kaitlyn", and Undo as the button. It comes after "Added to Notes" has gone, never while a dictation runs, and leaves after 4 s.
+- **Learned (iPhone):** the same words and check in the place of the bar, like a notice, with Undo as its button. Keys do not take it away. It leaves after the time of Undo.
 - **Trouble:** a symbol, one sentence, and one button when there is something to do. It stays until it is dealt with or 4 s have passed.
 - **Not pasted:** a lock for a field that must stay private, a tray otherwise, one line that says why and where the words are ("1Password is blocking typing. Your words are in History."), and Copy as the button. It stays for 8 s, and "Copied to clipboard" takes its place after a click. The Windows bar shows it only for words that are not in History, with the sign for trouble.
 - **Hands-free:** Cancel at the left end and Stop at the right end, round and 32 wide. Stop is the white one, on the Mac red with a white square. On the Mac the five bars stand between them. While the shortcut is held, Cancel shows when the pointer comes to the right end.

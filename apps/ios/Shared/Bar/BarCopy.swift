@@ -63,6 +63,9 @@ enum BarCopy {
             title: "Your words are safe",
             line: afterClosing ? "The keyboard closed while you spoke." : "This text changed while you spoke.",
             button: "Insert", symbol: "checkmark.shield")
+        case .learned(let learned): NoticeText(
+            title: "\(shared.learned) \(learned.term.term)", line: "Onset spells it this way from now on.",
+            button: undo, symbol: "checkmark")
         }
         if didNotOpen, case .open(let destination) = notice.button {
             text.line = destination == .settings

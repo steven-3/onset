@@ -57,6 +57,10 @@ final class AppSettings {
         get { read { preferences.liveWordsInField } }
         set { write { preferences.liveWordsInField = newValue } }
     }
+    var learnFromEdits: Bool {
+        get { read { preferences.learnFromEdits } }
+        set { write { preferences.learnFromEdits = newValue } }
+    }
     var haptics: Bool {
         get { read { preferences.haptics } }
         set { write { preferences.haptics = newValue } }

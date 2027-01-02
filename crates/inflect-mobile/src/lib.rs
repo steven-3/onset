@@ -4,13 +4,14 @@
 
 use inflect_core::copy::{self, mode_example, mode_summary};
 use inflect_core::{
-    IOS_SETTINGS, Mode, ModeId, ModeKind, PolishBackend, SettingGroup, SettingPlatform, Transcript,
-    VocabEntry, VocabId, VocabSource, setting_descriptors,
+    FieldText, IOS_SETTINGS, Mode, ModeId, ModeKind, PolishBackend, SettingGroup, SettingPlatform,
+    Transcript, VocabEntry, VocabId, VocabSource, setting_descriptors,
 };
 use inflect_text::{
-    Formatting, VocabMatcher, accept_model_output, build_mode_prompt, extract_correction,
-    lay_out_letter, polish_with_matcher_with_hits, prepare_for_model,
+    Formatting, Look, VocabMatcher, Watched, accept_model_output, build_mode_prompt,
+    extract_correction, lay_out_letter, polish_with_matcher_with_hits, prepare_for_model, teach,
 };
+use std::time::Instant;
 
 uniffi::setup_scaffolding!();
 
@@ -48,6 +49,17 @@ pub struct RewriteRequest {
     pub source: String,
 }
 
+/// The text around the cursor right after a dictation went in, and as it is now.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FieldEdit {
+    pub vocabulary: Vec<Term>,
+    pub inserted: String,
+    pub before: String,
+    pub after: String,
+    pub before_now: String,
+    pub after_now: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Correction {
     pub heard: String,
@@ -81,6 +93,9 @@ pub struct SharedWords {
     pub delete: String,
     pub fix_word: String,
     pub what_you_said: String,
+    /// Before a word that Onset learned by itself.
+    pub learned: String,
+    pub undo: String,
     /// The names of two groups of settings.
     pub dictation: String,
     pub history: String,
@@ -123,6 +138,8 @@ pub fn words() -> SharedWords {
         delete: copy::DELETE.to_owned(),
         fix_word: copy::HISTORY_FIX.to_owned(),
         what_you_said: copy::HISTORY_RAW.to_owned(),
+        learned: copy::WORD_LEARNED.to_owned(),
+        undo: copy::UNDO.to_owned(),
         dictation: SettingGroup::Dictation.label().to_owned(),
         history: SettingGroup::History.label().to_owned(),
     }
@@ -142,6 +159,62 @@ pub fn learn_correction(inserted: String, edited: String) -> Option<Correction> 
         heard: candidate.heard,
         term: candidate.replacement,
     })
+}
+
+/// The entry of the vocabulary that is new, or has more in it, when the user has put a name right
+/// in what was inserted and gone on. iOS shows a keyboard only some of the field, so a word at the
+/// edge of it may be half a word and teaches nothing.
+#[uniffi::export]
+pub fn learn_from_field(edit: FieldEdit) -> Option<Term> {
+    let mut watched = Watched::find(&edit.inserted, &field(&edit.before, &edit.after))?;
+    let mut now = field(&edit.before_now, &edit.after_now);
+    let was = format!("{}{}", edit.before, edit.after);
+    let (first, last) = (
+        now.text.split_whitespace().next()?,
+        now.text.split_whitespace().last()?,
+    );
+    let (starts_cut, ends_cut) = (
+        was.split_whitespace()
+            .any(|word| word != first && word.ends_with(first)),
+        was.split_whitespace()
+            .any(|word| word != last && word.starts_with(last)),
+    );
+    if starts_cut {
+        now.start += 1;
+        now.cursor = now.cursor.map(|at| at + 1);
+    }
+    if ends_cut {
+        now.at_end = false;
+    }
+    let Look::There(noticed) = watched.look(&now, Instant::now()) else {
+        return None;
+    };
+    noticed
+        .into_iter()
+        .filter(|one| one.is_spelling)
+        .find_map(|one| {
+            let mut entries: Vec<VocabEntry> = edit.vocabulary.iter().cloned().map(entry).collect();
+            let learned = teach(&mut entries, &one.correction, &edit.inserted)?;
+            let new = entries
+                .into_iter()
+                .find(|entry| entry.id == learned.entry_id)?;
+            // An ordinary word too ("mark" for "Marc"). The iPhone keeps no note of where it is the name.
+            new.in_names.is_empty().then_some(Term {
+                id: new.id.0,
+                term: new.term,
+                heard_as: new.heard_as,
+            })
+        })
+}
+
+/// What the keyboard sees of a field, with the cursor between the two.
+fn field(before: &str, after: &str) -> FieldText {
+    FieldText {
+        text: format!("{before}{after}"),
+        start: 0,
+        at_end: true,
+        cursor: Some(before.encode_utf16().count()),
+    }
 }
 
 /// Turns what the recognizer heard into the text to insert. Built once per vocabulary change, and
@@ -315,6 +388,69 @@ mod tests {
         let used =
             engine.accept_rewrite(request.source, letter.to_owned(), "professional".to_owned());
         assert_eq!(used.as_deref(), Some(letter));
+    }
+
+    /// What is learned when `now` stands in the field after `inserted` did. "|" is the cursor.
+    fn learned(
+        vocabulary: &[(&str, &[&str])],
+        inserted: &str,
+        now: &str,
+    ) -> Option<(String, Vec<String>)> {
+        let (before_now, after_now) = now.split_once('|').unwrap();
+        let edit = FieldEdit {
+            vocabulary: engine(vocabulary)
+                .vocabulary
+                .into_iter()
+                .map(|entry| Term {
+                    id: entry.id.0,
+                    term: entry.term,
+                    heard_as: entry.heard_as,
+                })
+                .collect(),
+            inserted: inserted.to_owned(),
+            before: format!("Hi. {inserted}"),
+            after: String::new(),
+            before_now: before_now.to_owned(),
+            after_now: after_now.to_owned(),
+        };
+        learn_from_field(edit).map(|term| (term.term, term.heard_as))
+    }
+
+    #[test]
+    fn a_name_put_right_in_the_field_is_learned_once_the_cursor_has_left_it() {
+        let said = "I met Katelyn today.";
+        let name = Some(("Kaitlyn".to_owned(), vec!["Katelyn".to_owned()]));
+        assert_eq!(learned(&[], said, "Hi. I met Kaitlyn today.|"), name);
+        assert_eq!(learned(&[], said, "Hi. I met Kaitlyn |today."), name);
+        assert_eq!(learned(&[], said, "Hi. I met Kaitlyn| today."), None);
+        assert_eq!(learned(&[], said, "Hi. I met Kait|lyn today."), None);
+        let known: &[(&str, &[&str])] = &[("Kaitlyn", &["Caitlin"])];
+        let both = vec!["Caitlin".to_owned(), "Katelyn".to_owned()];
+        assert_eq!(
+            learned(known, said, "Hi. I met Kaitlyn today.|"),
+            Some(("Kaitlyn".to_owned(), both))
+        );
+    }
+
+    #[test]
+    fn nothing_else_somebody_changes_in_the_field_is_learned() {
+        let said = "I met Katelyn today.";
+        // Another word, another person, half a word at the edge of what iOS shows, and all gone.
+        for now in [
+            "Hi. I saw Katelyn today.|",
+            "Hi. I met Robert today.|",
+            "telyn today.|",
+            "I met Kate|",
+            "|",
+            "Hi.|",
+        ] {
+            assert_eq!(learned(&[], said, now), None, "{now}");
+        }
+        // An ordinary word would be replaced everywhere.
+        assert_eq!(
+            learned(&[], "I met Mark today.", "Hi. I met Marc today.|"),
+            None
+        );
     }
 
     #[test]

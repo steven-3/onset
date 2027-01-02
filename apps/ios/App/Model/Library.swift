@@ -34,6 +34,8 @@ final class Library {
     /// the words of a keyboard that iOS stopped before it could delete them.
     func refresh(keepDays: Int?, now: Date = Date()) async {
         drafts.dropOld()
+        // The keyboard may have learned a name.
+        terms = Self.sorted(vocabulary.load())
         while !Task.isCancelled {
             let before = changes
             let look = await HistoryReader.look(in: history.folder, known: read.mapValues(\.changed))

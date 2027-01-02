@@ -416,8 +416,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Fix a name right after Onset types it, and Onset spells it your way from then on.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.learn_from_edits),
-            // The others follow once they read the text field after a paste.
-            platforms: &[SettingPlatform::MacOs],
+            // Windows follows once it reads the text field after a paste.
+            platforms: &[SettingPlatform::MacOs, SettingPlatform::Ios],
         },
         SettingDescriptor {
             id: "read_screen",
@@ -1322,6 +1322,7 @@ mod tests {
             on_ios,
             [
                 "smart_formatting",
+                "learn_from_edits",
                 "own_voice",
                 "mode",
                 "history.enabled",

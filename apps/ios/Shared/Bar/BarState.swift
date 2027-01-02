@@ -62,6 +62,8 @@ enum Notice: Equatable, Sendable {
     case languageMissing
     /// Words that are not in the text field. `afterClosing`: the keyboard went away meanwhile.
     case wordsSafe(afterClosing: Bool)
+    /// A name the user put right in the text field is in the vocabulary now.
+    case learned(LearnedName)
 
     init(_ problem: ListeningProblem, heardSound: Bool, neverAsked: Bool) {
         self = switch problem {
@@ -75,7 +77,7 @@ enum Notice: Equatable, Sendable {
         }
     }
 
-    enum Button: Equatable, Sendable { case showSteps, open(Destination), dictate, insert }
+    enum Button: Equatable, Sendable { case showSteps, open(Destination), dictate, insert, forget(LearnedName) }
 
     var button: Button? {
         switch self {
@@ -86,6 +88,7 @@ enum Notice: Equatable, Sendable {
         case .languageMissing: .open(.language)
         case .microphoneBusy, .recognizerFailed, .nothingHeard: .dictate
         case .wordsSafe: .insert
+        case .learned(let learned): .forget(learned)
         }
     }
 }

@@ -61,6 +61,7 @@ extension BarModel {
         case .final, .insert:
             take.markDelivered()
             state = .inserted(wasInterrupted: take.wasInterrupted)
+            follow(take)
             alarms[.confirmation] = now + Tokens.Seconds.confirmation
             alarms[.stepBack] = now + stepBackTime
             parts.practiced(take.wasHeld ? .hold : .dictate)
@@ -262,6 +263,7 @@ extension BarModel {
             alarms[.notice] = now + Limit.noticeStays
             parts.feel(.warning)
         case .nothingHeard: parts.feel(.warning)
+        case .learned: alarms[.notice] = now + stepBackTime
         default: break
         }
         let copy = BarCopy.text(for: notice)
@@ -275,6 +277,7 @@ extension BarModel {
         case .showSteps: state = .fullAccessSteps
         case .dictate: start()
         case .insert: insertSafeWords()
+        case .forget(let learned): forget(learned)
         case .open(let destination):
             alarms[.appOpens] = now + 1
             // Only the keyboard knows what kind of field the words are for.

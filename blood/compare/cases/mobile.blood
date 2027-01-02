@@ -41,6 +41,7 @@ priv fn table(name: str, mut c: compare.Call) {
     match name {
         "written" => c.run(written)
         "learn" => c.run<Edit, Option<onset.mobile.Correction>> { edit => onset.mobile.learn_correction(edit.inserted, edit.edited) }
+        "field" => c.run<onset.mobile.FieldEdit, Option<onset.mobile.Term>> { edit => onset.mobile.learn_from_field(edit) }
         "fixed" => c.run<u8, Fixed> { _ => Fixed { words: onset.mobile.words(), modes: onset.mobile.modes(), labels: onset.mobile.setting_labels() } }
         _ => {}
     }

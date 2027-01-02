@@ -47,6 +47,16 @@ pub fn learn_correction(inserted: [u8], edited: [u8], reply: onset.ffi.host.Repl
     provide { std.Unsafe } { provide { onset.ffi.host.Host } { answer(reply, onset.mobile.learn_correction(text(inserted), text(edited))) } }
 }
 
+/// Nothing when `edit` is no `onset.mobile.FieldEdit`.
+@export("onset_mobile_learn_from_field")
+pub fn learn_from_field(edit: [u8], reply: onset.ffi.host.Reply) -> i32 {
+    let learned: Option<onset.mobile.Term> = match try std.json.decode_bytes<onset.mobile.FieldEdit>(edit) {
+        .Ok(edit) => onset.mobile.learn_from_field(edit)
+        .Err(_) => .None
+    }
+    provide { std.Unsafe } { provide { onset.ffi.host.Host } { answer(reply, move learned) } }
+}
+
 /// A new engine, or 0 when `setup` is no `onset.mobile.Setup`.
 @export("onset_mobile_engine_new")
 pub fn engine_new(setup: [u8]) -> u64 {

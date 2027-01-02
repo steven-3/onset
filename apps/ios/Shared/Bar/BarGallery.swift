@@ -1,4 +1,5 @@
 #if DEBUG
+import OnsetText
 import SwiftUI
 
 /// Every state of the bar in both sizes, for looking at. Nothing here listens or types.
@@ -113,6 +114,7 @@ struct BarSample: Identifiable {
         .needsFullAccess, .microphoneNotAsked, .microphoneDenied, .microphoneBusy, .cannotRecord,
         .recognizerFailed, .nothingHeard, .languageMissing,
         .wordsSafe(afterClosing: false), .wordsSafe(afterClosing: true),
+        .learned(LearnedName(term: Term(id: "1", term: "Kaitlyn", heardAs: ["Katelyn"]))),
     ]
 
     func model() -> BarModel {

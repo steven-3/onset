@@ -22,6 +22,31 @@ test "a letter gets its lines with and without a model" {
     assert e.accept_rewrite(request.source, letter, "professional") == .Some(letter)
 }
 
+/// What is learned when `now` stands in the field after `inserted` did. "|" is the cursor.
+priv fn learned(vocabulary: [Term], inserted: str, now: str) -> Option<Term> {
+    let sides = now.split("|")
+    learn_from_field(FieldEdit { vocabulary: vocabulary.to_vec(), inserted: inserted.clone(), before: "Hi. $inserted", after: "", before_now: sides[0].clone(), after_now: sides[1].clone() })
+}
+
+test "a name put right in the field is learned once the cursor has left it" {
+    let said = "I met Katelyn today."
+    for now in ["Hi. I met Kaitlyn today.|", "Hi. I met Kaitlyn |today."] {
+        let .Some(term) = learned([], said, now) else { assert false; return }
+        assert term.term == "Kaitlyn" && term.heard_as == ["Katelyn"]
+    }
+    for now in ["Hi. I met Kaitlyn| today.", "Hi. I met Kait|lyn today."] { assert learned([], said, now).is_none() }
+    let .Some(more) = learned([Term { id: "k", term: "Kaitlyn", heard_as: ["Caitlin"] }], said, "Hi. I met Kaitlyn today.|") else { assert false; return }
+    assert more.id == "k" && more.heard_as == ["Caitlin", "Katelyn"]
+}
+
+test "nothing else somebody changes in the field is learned" {
+    let said = "I met Katelyn today."
+    // Another word, another person, half a word at the edge of what iOS shows, and all gone.
+    for now in ["Hi. I saw Katelyn today.|", "Hi. I met Robert today.|", "telyn today.|", "I met Kate|", "|", "Hi.|"] { assert learned([], said, now).is_none() }
+    // An ordinary word would be replaced everywhere.
+    assert learned([], "I met Mark today.", "Hi. I met Marc today.|").is_none()
+}
+
 test "a mode nobody knows still returns the words" {
     let text = english().clean("um send the report", "mode-from-the-future").text
     assert text == english().clean("um send the report", "clean").text

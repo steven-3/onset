@@ -77,6 +77,11 @@ struct Preferences {
         get { flag("swipe_to_type") }
         nonmutating set { store.set(newValue, forKey: "swipe_to_type") }
     }
+    /// A name the user puts right in the text field goes into the vocabulary.
+    var learnFromEdits: Bool {
+        get { flag("learn_from_edits") }
+        nonmutating set { store.set(newValue, forKey: "learn_from_edits") }
+    }
     /// Apple Intelligence improves the modes that rewrite.
     var rewritesWithApple: Bool {
         get { flag("rewrite_with_apple_intelligence") }

@@ -384,13 +384,14 @@ final class KeyboardController: UIInputViewController {
     }
 
     /// The bar wrote. iOS reports no change the keyboard made itself, and shift and the suggestions
-    /// go by the text.
+    /// go by the text, and so does a name that is put right.
     private func lookSoon() {
         guard look == nil else { return }
         look = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(100))
             self?.look = nil
             self?.typing.fieldChanged()
+            self?.bar.lookForName()
         }
     }
 

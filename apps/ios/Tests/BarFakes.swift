@@ -119,6 +119,7 @@ final class BarBench {
     let history: Dictations
     let preferences: Preferences
     var drafts: Drafts
+    let vocabulary: Vocabulary
     /// What the app heard for a keyboard that iOS ended.
     var unclaimed: LeftWords?
     private var leftovers = Leftovers()
@@ -139,6 +140,8 @@ final class BarBench {
         folder = FileManager.default.temporaryDirectory.appending(path: name)
         history = Dictations(folder: folder.appending(path: "History"))
         drafts = Drafts(folder: LinkFolder(url: folder.appending(path: "Link")))
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        vocabulary = Vocabulary(file: folder.appending(path: "vocabulary.json"))
         preferences = Preferences(UserDefaults(suiteName: name)!)
         preferences.mode = "clean"
         bar = newBar()
@@ -150,7 +153,7 @@ final class BarBench {
             field: field, inPlace: { [voice] in voice }, app: app, isAppReady: { [weak self] in self?.isAppReady == true },
             clean: { [weak self] heard, mode in await self?.rewrite?(heard) ?? Self.tidy(heard, mode) },
             rules: Self.tidy, history: history, drafts: drafts, unclaimed: { [weak self] in self?.unclaimed },
-            preferences: preferences, clock: clock, leftovers: leftovers,
+            preferences: preferences, vocabulary: vocabulary, clock: clock, leftovers: leftovers,
             open: { [weak self] in self?.opened.append($0) }, feel: { [weak self] in self?.feels.append($0) },
             announce: { [weak self] in self?.announced.append($0) },
             started: { [weak self] in self?.starts.append($0) }))
