@@ -15,15 +15,22 @@ final class AppSettings {
     @ObservationIgnored private let preferences: Preferences
     /// The keyboards that are turned on in Settings, if iOS says.
     @ObservationIgnored private let keyboards: () -> [String]?
+    @ObservationIgnored private let voiceprints: Voiceprints
     private var revision = 0
     /// The microphone may be open for the time that was chosen before.
     @ObservationIgnored var onReadyTimeChange: () -> Void = {}
 
     init(
-        _ store: UserDefaults = AppGroup.defaults,
+        _ store: UserDefaults = AppGroup.defaults, voiceprints: Voiceprints = Voiceprints(),
         keyboards: @escaping () -> [String]? = { UserDefaults.standard.stringArray(forKey: "AppleKeyboards") }
     ) {
         (self.store, preferences, self.keyboards) = (store, Preferences(store), keyboards)
+        self.voiceprints = voiceprints
+        // A keyboard that was learning while it was turned off may have left one.
+        if !preferences.ownVoice { voiceprints.forget() } else {
+            // Again after an update of iOS.
+            Task.detached(priority: .utility) { _ = SpeakerModel.bundled() }
+        }
     }
 
     /// Looks again at what the keyboard may have written.
@@ -102,6 +109,15 @@ final class AppSettings {
     var rewritesWithApple: Bool {
         get { read { preferences.rewritesWithApple } }
         set { write { preferences.rewritesWithApple = newValue } }
+    }
+    var ownVoice: Bool {
+        get { read { preferences.ownVoice } }
+        set {
+            write { preferences.ownVoice = newValue }
+            guard newValue else { return voiceprints.forget() }
+            // Here, where there is memory for it, and not in the keyboard's first dictation.
+            Task.detached(priority: .utility) { _ = SpeakerModel.bundled() }
+        }
     }
 
     // MARK: What the keyboard tells the app

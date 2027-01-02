@@ -80,7 +80,7 @@ test "the iPhone gets only the settings that do something there" {
         if d.platforms.any({ p => p is .Ios }) { there.push(d.id.clone()) }
         assert d.platforms.any({ p => p is .MacOs })
     }
-    assert there == ["smart_formatting", "mode", "history.enabled", "history.retention_days"]
+    assert there == ["smart_formatting", "own_voice", "mode", "history.enabled", "history.retention_days"]
     for d in setting_descriptors() { there.push(d.id.clone()) }
     for own in IOS_SETTINGS {
         assert !there.contains(own.id) && own.label.len() > 0 && own.help.len() > 0

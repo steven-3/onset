@@ -1,10 +1,11 @@
 import Foundation
+import CoreMedia
 import Speech
 
 /// The two recognizers of Apple behind one face: what to give the analyzer, and how to read what
 /// it hears.
 nonisolated struct SpeechListener: Sendable {
-    typealias Hear = @MainActor @Sendable (_ text: String, _ isFinal: Bool) -> Void
+    typealias Hear = @MainActor @Sendable (_ pieces: [HeardWords.Piece], _ isFinal: Bool) -> Void
 
     let module: any SpeechModule
     /// Reads results until the analyzer finishes.
@@ -16,22 +17,22 @@ nonisolated struct SpeechListener: Sendable {
             // Without fast results words come in bursts about four seconds apart.
             let transcriber = SpeechTranscriber(
                 locale: model.locale, transcriptionOptions: [],
-                reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+                reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
             module = transcriber
             read = { hear in
                 for try await result in transcriber.results {
-                    await hear(String(result.text.characters), result.isFinal)
+                    await hear(pieces(of: result.text), result.isFinal)
                 }
             }
         case .dictation:
             // Not `.frequentFinalization`: it drops the punctuation between the parts.
             let transcriber = DictationTranscriber(
                 locale: model.locale, contentHints: [], transcriptionOptions: [.punctuation],
-                reportingOptions: [.volatileResults], attributeOptions: [])
+                reportingOptions: [.volatileResults], attributeOptions: [.audioTimeRange])
             module = transcriber
             read = { hear in
                 for try await result in transcriber.results {
-                    await hear(String(result.text.characters), result.isFinal)
+                    await hear(pieces(of: result.text), result.isFinal)
                 }
             }
         }
@@ -54,5 +55,16 @@ nonisolated struct SpeechListener: Sendable {
         }
         try await analyzer.prepareToAnalyze(in: format)
         return (analyzer, format)
+    }
+}
+
+/// The words of a result with their times.
+private nonisolated func pieces(of text: AttributedString) -> [HeardWords.Piece] {
+    text.runs[\.audioTimeRange].map { range, place in
+        let time: ClosedRange<Double>? = range.flatMap {
+            let (start, end) = ($0.start.seconds, $0.end.seconds)
+            return start.isFinite && end.isFinite && start <= end ? start...end : nil
+        }
+        return HeardWords.Piece(text: String(text[place].characters), time: time)
     }
 }

@@ -52,6 +52,9 @@ pub const UNDO: str = "Undo"
 /// Under "Write only my voice".
 pub const OWN_VOICE_ABOUT: str = "Leaves out the TV and quieter people. Learns your voice after each start and never saves it."
 
+/// The same on an iPhone, where a keyboard lives too briefly to learn the voice every time.
+pub const OWN_VOICE_ABOUT_IPHONE: str = "Leaves out the TV and quieter people once you have dictated alone twice. How your voice sounds is kept on this iPhone and deleted when you turn this off."
+
 /// Before its download. The speaker model has no row on the page Models, so this names it.
 pub const OWN_VOICE_MODEL: str = "Downloads Nemotron 3 Diarization (108 MB, OpenMDW 1.1 license)."
 /// Choosing a service lets it see a dictation that may contain a correction.

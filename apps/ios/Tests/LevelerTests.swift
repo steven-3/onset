@@ -88,4 +88,17 @@ nonisolated struct LevelerTests {
         let broken = result[32_000...].filter { abs($0) >= 1 }.count
         #expect(broken < 160, "\(broken)")
     }
+
+    @Test func somebodyElseIsNotLiftedAndTheUserIsAgainAfterThem() {
+        let (user, other, pause) = (voice(2, -23), voice(2, -40), Samples(repeating: 0, count: 8_000))
+        var leveler = Leveler()
+        _ = leveler.level(user)
+        leveler.holdBack()
+        #expect(abs(decibels(leveler.level(other)[16_000...]) - decibels(other)) < 1)
+        _ = leveler.level(pause)
+        #expect(decibels(leveler.level(other)[16_000...]) > decibels(other) + 10)
+        leveler.holdBack()
+        _ = leveler.level(user)
+        #expect(decibels(leveler.level(other)[16_000...]) > decibels(other) + 10)
+    }
 }

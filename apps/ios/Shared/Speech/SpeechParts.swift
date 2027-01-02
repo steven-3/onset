@@ -10,6 +10,11 @@ enum SpeechParts {
         return AppleRecognizer()
     }
 
+    /// For "Write only my voice".
+    static func ownVoice(_ preferences: Preferences) -> OwnVoice? {
+        preferences.ownVoice ? OwnVoice(isWanted: { preferences.ownVoice }) : nil
+    }
+
     static func microphone(_ real: @autoclosure () -> any AudioSource) -> any AudioSource {
         #if DEBUG
         if SpeechScript.current != nil { return ScriptedMicrophone() }

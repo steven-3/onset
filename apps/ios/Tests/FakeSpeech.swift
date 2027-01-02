@@ -53,10 +53,10 @@ final class FakeRecognizer: Recognizer {
         fed += samples.count
         sound += samples
     }
-    func finish() async throws -> String {
+    func finish() async throws -> HeardWords {
         if finishHangs { await hang() }
         guard let final else { throw ListeningProblem.speechUnavailable }
-        return final
+        return HeardWords(settled: final)
     }
     private(set) var isCancelled = false
     func cancel() async { isCancelled = true }

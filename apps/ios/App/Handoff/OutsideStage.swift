@@ -71,7 +71,7 @@ private final class StageRecognizer: Recognizer {
     }
 
     func feed(_ samples: Samples) async {}
-    func finish() async throws -> String { words.joined(separator: " ") }
+    func finish() async throws -> HeardWords { HeardWords(settled: words.joined(separator: " ")) }
     func cancel() async { talking?.cancel() }
 }
 #endif

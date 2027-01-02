@@ -29,6 +29,10 @@ final class DictationSession {
         /// The longest wait after Stop for a word that is still being spoken. Of a word that is cut
         /// 100 ms short the recognizer still makes the word, and from 200 ms on it is missing.
         var tail: Duration = .milliseconds(300)
+        /// For "Write only my voice": leaves out what other people say. Nothing when that is off.
+        var ownVoice: () -> OwnVoice? = { nil }
+        /// The longest wait for it after Stop. It works while the recognizer hears its last words.
+        var ownVoiceBudget: Duration = .milliseconds(150)
         /// The microphone is heard. What the end of the dictation needs can be loaded now, without
         /// holding up its start.
         var onSound: () -> Void = {}
@@ -63,8 +67,11 @@ final class DictationSession {
         var ending = false
         var meter = LoudnessMeter()
         var leveler = Leveler()
-        init(mode: String, source: any AudioSource, recognizer: any Recognizer) {
-            (self.mode, self.source, self.recognizer) = (mode, source, recognizer)
+        let ownVoice: OwnVoice?
+        /// The words of everybody.
+        var heard = HeardWords()
+        init(mode: String, source: any AudioSource, recognizer: any Recognizer, ownVoice: OwnVoice?) {
+            (self.mode, self.source, self.recognizer, self.ownVoice) = (mode, source, recognizer, ownVoice)
         }
     }
 
@@ -75,8 +82,12 @@ final class DictationSession {
 
     func start(mode: String) {
         guard run == nil else { return }
-        let run = Run(mode: mode, source: parts.source(), recognizer: parts.recognizer())
+        let run = Run(mode: mode, source: parts.source(), recognizer: parts.recognizer(), ownVoice: parts.ownVoice())
         self.run = run
+        run.ownVoice?.onChange = { [weak self, weak run] in
+            guard let self, let run, self.run === run, !run.ending, !run.heard.text.isEmpty else { return }
+            show(run)
+        }
         words = HeardWords()
         levels = []
         seconds = 0
@@ -132,6 +143,8 @@ final class DictationSession {
                 if isFirst { phase = .listening }
                 seconds += Double(samples.count) / 16_000
                 append(run.meter.levels(of: samples))
+                run.ownVoice?.hear(samples)
+                if run.ownVoice?.othersBegan() == true { run.leveler.holdBack() }
                 await run.recognizer.feed(run.leveler.level(samples))
                 if isFirst { parts.onSound() }
                 if isSilent, samples.contains(where: { $0 != 0 }) { isSilent = false }
@@ -162,13 +175,18 @@ final class DictationSession {
         do {
             for try await next in heard {
                 guard self.run === run else { return }
-                words = next
-                onWords?(next.text)
+                run.heard = next
+                show(run)
             }
         } catch is CancellationError {
         } catch {
             fail(run, error)
         }
+    }
+
+    private func show(_ run: Run) {
+        words = run.ownVoice?.verdict.words(run.heard) ?? run.heard
+        onWords?(words.text)
     }
 
     private func fail(_ run: Run, _ error: any Error) {
@@ -188,7 +206,8 @@ final class DictationSession {
                 await run.source.stop()
                 await run.pump?.value
             }
-            var last: String?
+            let othersLeft = Task { await run.ownVoice?.finish(within: self.parts.ownVoiceBudget) }
+            var last: HeardWords?
             if self.seconds > 0 {
                 last = await Self.within(budget) {
                     await run.recognition?.value
@@ -201,7 +220,10 @@ final class DictationSession {
             guard self.run === run else { return }
 
             // A recognizer that fails at the end still showed its words along the way.
-            let heard = last.flatMap { $0.isEmpty ? nil : $0 } ?? self.words.text
+            let all = last.flatMap { $0.text.isEmpty ? nil : $0 } ?? run.heard
+            await othersLeft.value
+            guard self.run === run else { return }
+            let heard = (run.ownVoice?.verdict.words(all) ?? all).text
             run.reader?.cancel()
             guard !heard.isEmpty else {
                 self.run = nil
@@ -210,6 +232,7 @@ final class DictationSession {
                     heard: "", text: "", mode: run.mode, seconds: self.seconds, problem: problem))
                 return
             }
+            if let ownVoice = run.ownVoice { Task(priority: .utility) { await ownVoice.learn() } }
             let text = await self.parts.clean(heard, run.mode)
             guard self.run === run else { return }
             self.run = nil

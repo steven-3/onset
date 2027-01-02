@@ -10,6 +10,7 @@ What Onset for iPhone does with what you say and type. The app is in development
 - Apple's on-device recognizer turns the sound into text on your iPhone.
 - On the page "Compare with Apple's keyboard" the microphone and the motion sensor are on while you measure. Onset keeps loudness and shake as numbers until you leave the page, and nothing else.
 - Sound is never written to a file.
+- If you turn on "Write only my voice", Onset compares the voices it hears with yours, on your iPhone, and leaves out the words of other people. It is off until you turn it on. What it keeps for that is described below.
 - If you use Apple Intelligence to rewrite, Apple's on-device model does it.
 
 ## What you type
@@ -22,6 +23,7 @@ The keyboard does not record what you type, except which emoji you used last (se
 - **Notes:** what you dictate in the Onset app or type into a note, and when you made it. Text only. Until you delete the note, also when History is off. What you dictate into a note is not in History too.
 - **Vocabulary:** the words you taught Onset.
 - **Your settings.**
+- **How your voice sounds:** only while "Write only my voice" is on. From each of your last six dictations in which nobody else talked, 192 numbers that describe your voice. Numbers like these can be used to recognize a person, so treat them as personal. No sound and no word can be made from them again. Onset uses them for nothing but this setting. They are in the folder that Onset and its keyboard share, in no backup, in no log, and they are never sent anywhere. Onset deletes them when you turn the setting off.
 - **How fast the keyboard began to listen:** for your last 20 dictations in the keyboard, when you tapped, how long each step took, whether it was the iPhone's microphone or a headset's, how long the dictation before took to give the sound back to other apps, and whether memory was short. No words, no app, and not the name of a headset. You can see and copy it under Settings, About Onset, Dictation starts.
 - **Emoji:** the 40 you used last and the skin tones you chose, so that the emoji keys can show them first. In the keyboard's own storage, which no other app reads. Not those you put into a password, a one-time code or a card number.
 - **Words on their way:** what the Onset app hears for the keyboard, and text iOS did not let Onset copy yet while "Tap to copy" shows. Also when History is off. With History off also the words of your newest dictation in the keyboard, because iOS may end a keyboard in the middle of a sentence. The next keyboard then has them under "Insert last". Onset deletes them as soon as they are in the text field, and a minute after nobody came for them. If iOS has stopped Onset by then, they go the next time you open Onset, and words for the keyboard also when the keyboard next opens.
@@ -30,7 +32,7 @@ The keyboard does not record what you type, except which emoji you used last (se
 
 Words that did not get into a text field, or that you cancelled, also stay under "Insert last" while the keyboard runs. That is in memory only, until you insert them, other words take their place or iOS ends the keyboard. Words for a password, a one-time code or a card number show there only in the field they were for.
 
-Notes are in a folder that only the Onset app can open. The rest is in one that its keyboard and its widgets can open too. iOS encrypts both until you first unlock the iPhone after a restart. A backup of your iPhone can include them. Deleting Onset deletes them.
+Notes are in a folder that only the Onset app can open. The rest is in one that its keyboard and its widgets can open too. iOS encrypts both until you first unlock the iPhone after a restart. A backup of your iPhone can include them, except how your voice sounds. Deleting Onset deletes them.
 
 Text you copy goes to the clipboard, where other apps can read it.
 

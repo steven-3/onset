@@ -73,6 +73,22 @@ The model is our own, trained from nothing by `scripts/ios-words/train.py` on sw
 >
 > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## The model that tells voices apart, `Model/SpeakerVoice.mlpackage`
+
+ReDimNet2-B0, the weights `b0-vox2-lm.pt` of release 1.0.0 of https://github.com/PalabraAI/redimnet2, for "Write only my voice". Trained by its authors on VoxCeleb2, https://www.robots.ox.ac.uk/~vgg/data/voxceleb (CC BY 4.0).
+
+Changes: converted to Core ML by `scripts/ios-own-voice/convert.py`, for 2 seconds of sound at a time, the network in 16 bits. SHA-256 of the weights it was made from: `4b5a8c00f813ab0d92fc81ea7c504475d8201bed608fb2c6aaba65be723e9c61`.
+
+> MIT License
+>
+> Copyright (c) 2026 Palabra.ai
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## The emoji, `Keyboard/Keys/emoji.txt`
 
 Built by `scripts/ios-words/emoji.py` from Unicode's list of emoji, https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt, and the English names and search words of the Unicode CLDR, https://github.com/unicode-org/cldr-json. The file holds characters and words; the pictures are iOS's own.

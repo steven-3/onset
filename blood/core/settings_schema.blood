@@ -143,6 +143,7 @@ pub fn SettingDescriptor.help_on(d: SettingDescriptor, platform: SettingPlatform
     if platform is .Ios {
         if d.id == "mode" { return "How Onset writes what you say." }
         if about_history { return "Your history is stored on this iPhone." }
+        if d.id == "own_voice" { return onset.core.copy.OWN_VOICE_ABOUT_IPHONE }
     }
     if platform is .Windows {
         if d.id == "mode" { return "The mode for every app that has no style of its own." }
@@ -375,7 +376,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             kind: .Switch
             default_value: .Bool(defaults.own_voice)
             // The speech helper can do it on Windows too, where nobody has tried it yet.
-            platforms: [.MacOs]
+            platforms: [.MacOs, .Ios]
         },
         SettingDescriptor {
             id: "mic_device"

@@ -3,8 +3,8 @@
 
 use crate::build_info::UpdateChannel;
 use crate::copy::{
-    ANSWERS_ABOUT, FIX_SLIPS_ABOUT, MODE_AUTO_ABOUT, OWN_VOICE_ABOUT, PASTE_LAST_ABOUT, TALK_ABOUT,
-    TALK_TO_ONSET,
+    ANSWERS_ABOUT, FIX_SLIPS_ABOUT, MODE_AUTO_ABOUT, OWN_VOICE_ABOUT, OWN_VOICE_ABOUT_IPHONE,
+    PASTE_LAST_ABOUT, TALK_ABOUT, TALK_TO_ONSET,
 };
 use crate::error::{InflectError, Result};
 use crate::ids::{ModeId, ModelId, ProviderId};
@@ -162,6 +162,7 @@ impl SettingDescriptor {
     pub fn help_on(&self, platform: SettingPlatform) -> &'static str {
         match (platform, self.id) {
             (SettingPlatform::Ios, "mode") => "How Onset writes what you say.",
+            (SettingPlatform::Ios, "own_voice") => OWN_VOICE_ABOUT_IPHONE,
             (SettingPlatform::Windows, "mode") => {
                 "The mode for every app that has no style of its own."
             }
@@ -446,7 +447,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.own_voice),
             // The speech helper can do it on Windows too, where nobody has tried it yet.
-            platforms: &[SettingPlatform::MacOs],
+            platforms: &[SettingPlatform::MacOs, SettingPlatform::Ios],
         },
         SettingDescriptor {
             id: "mic_device",
@@ -1321,6 +1322,7 @@ mod tests {
             on_ios,
             [
                 "smart_formatting",
+                "own_voice",
                 "mode",
                 "history.enabled",
                 "history.retention_days"

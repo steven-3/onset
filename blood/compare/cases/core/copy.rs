@@ -47,6 +47,7 @@ const WORDS: &[(&str, &str)] = words![
     HISTORY_FIX_TOO_LONG
     UNDO
     OWN_VOICE_ABOUT
+    OWN_VOICE_ABOUT_IPHONE
     OWN_VOICE_MODEL
     FIX_SLIPS_ABOUT
     FIX_SLIPS_OFF

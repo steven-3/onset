@@ -11,6 +11,8 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: YES
+    # `SpeakerModel` reads the model itself.
+    COREML_CODEGEN_LANGUAGE: None
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -29,6 +31,7 @@ targets:
         buildPhase: resources
       - path: THIRD_PARTY.md
         buildPhase: resources
+      - path: Model/SpeakerVoice.mlpackage
     dependencies:
       - package: OnsetText
       - target: OnsetKeyboard
@@ -67,7 +70,10 @@ targets:
   OnsetKeyboard:
     type: app-extension
     platform: iOS
-    sources: [Keyboard, Shared]
+    sources:
+      - Keyboard
+      - Shared
+      - path: Model/SpeakerVoice.mlpackage
     dependencies:
       - package: OnsetText
     info:

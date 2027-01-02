@@ -82,6 +82,11 @@ struct Preferences {
         get { flag("rewrite_with_apple_intelligence") }
         nonmutating set { store.set(newValue, forKey: "rewrite_with_apple_intelligence") }
     }
+    /// Leaves out what other people say. Off until the user turns it on, because it keeps how they sound.
+    var ownVoice: Bool {
+        get { store.bool(forKey: "own_voice") }
+        nonmutating set { store.set(newValue, forKey: "own_voice") }
+    }
     /// How long the app keeps the microphone ready for the keyboard after a dictation. 0 is off.
     var readyMinutes: Int {
         get { store.object(forKey: "stay_ready_minutes") as? Int ?? 5 }

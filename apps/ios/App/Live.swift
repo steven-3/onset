@@ -18,7 +18,8 @@ final class Live {
                 recognizer: { SpeechParts.recognizer() },
                 language: { preferences.language },
                 hints: { cleaner.hints },
-                clean: { await cleaner.clean($0, mode: $1) }),
+                clean: { await cleaner.clean($0, mode: $1) },
+                ownVoice: { SpeechParts.ownVoice(preferences) }),
             stayReady: { preferences.readyMinutes > 0 ? .seconds(preferences.readyMinutes * 60) : nil })
         let listener = routes.listener
         self.routes = routes

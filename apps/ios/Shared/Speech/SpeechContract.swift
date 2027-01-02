@@ -24,9 +24,24 @@ nonisolated extension AsyncThrowingStream<Samples, any Error>.Continuation {
 }
 
 /// Words so far. `settled` no longer changes; `open` still may.
-struct HeardWords: Equatable, Sendable {
-    var settled = ""
-    var open = ""
+nonisolated struct HeardWords: Equatable, Sendable {
+    /// A word, or a few, and when it was said, in seconds from the start of the sound. Some
+    /// recognizers and some words have no time.
+    struct Piece: Equatable, Sendable {
+        var text: String
+        var time: ClosedRange<Double>?
+    }
+
+    var settledPieces: [Piece] = []
+    var openPieces: [Piece] = []
+
+    init(settled: String = "", open: String = "") {
+        if !settled.isEmpty { settledPieces = [Piece(text: settled)] }
+        if !open.isEmpty { openPieces = [Piece(text: open)] }
+    }
+
+    var settled: String { settledPieces.map(\.text).joined() }
+    var open: String { openPieces.map(\.text).joined() }
     var text: String { (settled + open).trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
@@ -36,7 +51,7 @@ protocol Recognizer: AnyObject {
     /// Sound may come before `start` has returned. The recognizer keeps it and hears it first.
     func feed(_ samples: Samples) async
     /// No more sound will come. Returns every word heard.
-    func finish() async throws -> String
+    func finish() async throws -> HeardWords
     func cancel() async
 }
 

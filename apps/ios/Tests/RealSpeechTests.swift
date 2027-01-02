@@ -70,7 +70,7 @@ struct RealSpeechTests {
         for start in stride(from: 0, to: clip.count, by: 800) {
             await recognizer.feed(Samples(clip[start..<min(start + 800, clip.count)]))
         }
-        let heard = try await recognizer.finish()
+        let heard = try await recognizer.finish().text
         #expect(wordErrors(heard, against: said) == 0, "\(heard)")
         #expect(!heard.contains("  ") && !heard.contains(".."))
         _ = try await shown.value
@@ -101,6 +101,36 @@ struct RealSpeechTests {
         #expect(heard.contains(end.split(separator: " ").last!), "\(heard)")
     }
 
+    /// The whole dictation of somebody with a second person in the room, after two alone.
+    @Test func onlyTheUserIsWrittenDown() async throws {
+        let prints = Voiceprints(file: FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).json"))
+        defer { prints.forget() }
+        func dictate(_ sound: Samples) async throws -> String {
+            let microphone = ClipMicrophone(OwnVoiceTests.inARoom(sound))
+            let session = DictationSession(.init(
+                source: { microphone }, recognizer: { AppleRecognizer() }, language: { english }, clean: { heard, _ in heard },
+                ownVoice: { OwnVoice(prints: prints, model: { TestModel.load() }) }))
+            var result: DictationResult?
+            session.onFinish = { result = $0 }
+            session.start(mode: "raw")
+            while !microphone.isDone { try await Task.sleep(for: .milliseconds(10)) }
+            let stopped = ContinuousClock.now
+            session.stop()
+            while result == nil { try await Task.sleep(for: .milliseconds(1)) }
+            print("SPEECH own voice: final \(ContinuousClock.now - stopped)")
+            return try #require(result).heard
+        }
+        for (count, said) in [OwnVoiceTests.first, OwnVoiceTests.second].enumerated() {
+            #expect(wordErrors(try await dictate(OwnVoiceTests.say(said)), against: said) <= 0.1)
+            await until("learned") { prints.load().count == count + 1 }
+        }
+        let other = try await OwnVoiceTests.farAway(OwnVoiceTests.other)
+        let heard = try await dictate(
+            OwnVoiceTests.say(OwnVoiceTests.first) + OwnVoiceTests.pause + other + OwnVoiceTests.pause + OwnVoiceTests.say(OwnVoiceTests.second))
+        #expect(wordErrors(heard, against: OwnVoiceTests.first + " " + OwnVoiceTests.second) <= 0.1, "\(heard)")
+        #expect(prints.load().count == 2, "learned from two people")
+    }
+
     /// The microphone opens after this.
     @Test func aPreparedRecognizerStartsAtOnce() async throws {
         await AppleRecognizer.prepare(language: english)
@@ -119,7 +149,7 @@ struct RealSpeechTests {
         let recognizer = AppleRecognizer()
         _ = try await recognizer.start(language: english, hints: [])
         let began = ContinuousClock.now
-        #expect(try await recognizer.finish() == "")
+        #expect(try await recognizer.finish().text == "")
         #expect(ContinuousClock.now - began < .seconds(2))
     }
 

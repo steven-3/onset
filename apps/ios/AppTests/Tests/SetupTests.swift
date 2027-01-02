@@ -197,4 +197,20 @@ struct AppSettingsTests {
         scratch.settings.keepDays = nil
         #expect(AppSettings(scratch.store).keepDays == nil)
     }
+
+    /// It keeps what the user sounds like, so it is off until asked for, and nothing stays behind.
+    @Test func turningOffOnlyMyVoiceForgetsTheVoice() {
+        let prints = Voiceprints(file: FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).json"))
+        let settings = AppSettings(scratch.store, voiceprints: prints)
+        #expect(!settings.ownVoice)
+        settings.ownVoice = true
+        prints.add([1])
+        #expect(AppSettings(scratch.store, voiceprints: prints).ownVoice && prints.load().count == 1)
+        settings.ownVoice = false
+        #expect(prints.load().isEmpty)
+        // A keyboard was in the middle of learning.
+        prints.add([1])
+        _ = AppSettings(scratch.store, voiceprints: prints)
+        #expect(prints.load().isEmpty)
+    }
 }

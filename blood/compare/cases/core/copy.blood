@@ -42,6 +42,7 @@ priv fn words() -> Vec<Word> {
         Word { name: "HISTORY_FIX_TOO_LONG", text: onset.core.copy.HISTORY_FIX_TOO_LONG.clone() },
         Word { name: "UNDO", text: onset.core.copy.UNDO.clone() },
         Word { name: "OWN_VOICE_ABOUT", text: onset.core.copy.OWN_VOICE_ABOUT.clone() },
+        Word { name: "OWN_VOICE_ABOUT_IPHONE", text: onset.core.copy.OWN_VOICE_ABOUT_IPHONE.clone() },
         Word { name: "OWN_VOICE_MODEL", text: onset.core.copy.OWN_VOICE_MODEL.clone() },
         Word { name: "FIX_SLIPS_ABOUT", text: onset.core.copy.FIX_SLIPS_ABOUT.clone() },
         Word { name: "FIX_SLIPS_OFF", text: onset.core.copy.FIX_SLIPS_OFF.clone() },

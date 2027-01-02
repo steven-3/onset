@@ -71,10 +71,10 @@ final class AppleRecognizer: Recognizer {
         sound.yield(AnalyzerInput(buffer: converted))
     }
 
-    func finish() async throws -> String {
+    func finish() async throws -> HeardWords {
         await opening?.value
         guard let analyzer, let reader, problem == nil else {
-            guard heard.text.isEmpty else { return heard.text }
+            guard heard.text.isEmpty else { return heard }
             throw problem ?? .speechUnavailable
         }
         sound?.finish()
@@ -89,7 +89,7 @@ final class AppleRecognizer: Recognizer {
             // The words so far are worth more than the reason there are no others.
         }
         words?.finish()
-        return heard.text
+        return heard
     }
 
     func cancel() async {
@@ -111,7 +111,7 @@ final class AppleRecognizer: Recognizer {
             }
             reader = Task {
                 do {
-                    try await listener.read { text, isFinal in self.hear(text, isFinal) }
+                    try await listener.read { pieces, isFinal in self.hear(pieces, isFinal) }
                 } catch {
                     self.fail(error)
                     throw error
@@ -140,8 +140,8 @@ final class AppleRecognizer: Recognizer {
 
     /// The analyzer hands over a second of speech as a burst of results, one per piece of a word.
     /// Reporting them together spares the text field a dozen edits and half words like "bud".
-    private func hear(_ text: String, _ isFinal: Bool) {
-        heard.hear(text, isFinal: isFinal)
+    private func hear(_ pieces: [HeardWords.Piece], _ isFinal: Bool) {
+        heard.hear(pieces, isFinal: isFinal)
         guard !isReporting else { return }
         isReporting = true
         Task {
@@ -154,15 +154,19 @@ final class AppleRecognizer: Recognizer {
 
 extension HeardWords {
     /// Takes in a result. An open one replaces the open one before it; a final one settles it.
-    mutating func hear(_ text: String, isFinal: Bool) {
-        let next = settled.isEmpty ? String(text.trimmingPrefix(while: \.isWhitespace)) : text
-        guard isFinal else {
-            open = Self.gap(settled, next) + next
-            return
+    mutating func hear(_ pieces: [Piece], isFinal: Bool) {
+        var next = pieces.filter { !$0.text.isEmpty }
+        if settledPieces.isEmpty, let first = next.first {
+            next[0].text = String(first.text.trimmingPrefix(while: \.isWhitespace))
         }
-        settled += Self.gap(settled, next) + next
-        open = ""
+        if let last = settledPieces.last, let first = next.first {
+            next[0].text = Self.gap(last.text, first.text) + first.text
+        }
+        if isFinal { settledPieces += next }
+        openPieces = isFinal ? [] : next
     }
+
+    mutating func hear(_ text: String, isFinal: Bool) { hear([Piece(text: text)], isFinal: isFinal) }
 
     /// The recognizer usually brings the space along. This adds it where it did not, in the
     /// scripts that put one between sentences.

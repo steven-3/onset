@@ -4,6 +4,7 @@ struct SpeechSettings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var settings = model.settings
         CardList {
             Section {
                 LanguagePicker()
@@ -11,6 +12,7 @@ struct SpeechSettings: View {
             } footer: {
                 Footnote("Apple’s speech recognition for each language downloads once. After that your speech becomes text on this iPhone, without the internet.")
             }
+            Section { SettingSwitch("own_voice", isOn: $settings.ownVoice) }
             AppleRewriting()
         }
         .navigationTitle("Speech")

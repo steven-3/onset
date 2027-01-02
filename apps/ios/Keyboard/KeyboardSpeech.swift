@@ -33,6 +33,7 @@ final class KeyboardSpeech {
         language: { [preferences] in preferences.language },
         hints: { [unowned self] in rules.hints },
         clean: { heard, _ in heard },
+        ownVoice: { [preferences] in SpeechParts.ownVoice(preferences) },
         onSound: { [weak self] in
             guard let self else { return }
             // A language model that loads would hold up the microphone.

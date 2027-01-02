@@ -92,9 +92,9 @@ final class ScriptedRecognizer: Recognizer {
         words?.yield(next)
     }
 
-    func finish() async throws -> String {
+    func finish() async throws -> HeardWords {
         words?.finish()
-        return heard.text
+        return heard
     }
 
     func cancel() async { words?.finish() }
