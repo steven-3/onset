@@ -646,6 +646,12 @@ impl AppHost {
                 self.dispatch_event(AppEvent::ModelChosen(ModelRole::Speech), now);
             }
             BarButton::CopyWords => self.copy_unsaved(),
+            BarButton::Undo => {
+                if let Some(BarState::Learned(word)) = self.presenter.visible_bar().cloned() {
+                    self.dispatch_event(AppEvent::NoticeAnswered, now);
+                    self.ask_engine(|engine| engine.undo_learned(&word).map(drop));
+                }
+            }
         }
     }
 

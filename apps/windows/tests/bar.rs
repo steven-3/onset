@@ -58,6 +58,12 @@ fn only_a_state_with_something_to_do_has_a_button_at_display_scale() {
             BarState::Permission(PermissionKind::Microphone),
             BarState::ModelMissing,
             BarState::NotPasted("Not pasted".to_owned()),
+            BarState::Learned(inflect_core::LearnedWord {
+                entry_id: inflect_core::VocabId::new("1"),
+                term: "Kaitlyn".to_owned(),
+                heard: "Katelyn".to_owned(),
+                created: true,
+            }),
         ] {
             assert!(state.button().is_some());
             let button = draw(&state, scale).unwrap().button.unwrap();
@@ -86,6 +92,12 @@ fn the_bar_is_as_wide_as_what_it_shows_and_never_wider_than_it_may_be() {
         BarState::Inserted(Some(long.clone())),
         BarState::Error(long.clone()),
         BarState::NotPasted(long.clone()),
+        BarState::Learned(inflect_core::LearnedWord {
+            entry_id: inflect_core::VocabId::new("1"),
+            term: long.clone(),
+            heard: "Katelyn".to_owned(),
+            created: true,
+        }),
         BarState::Notice(long.clone()),
         BarState::Hint(long.clone()),
         BarState::Recording {

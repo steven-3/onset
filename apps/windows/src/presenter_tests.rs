@@ -743,6 +743,47 @@ fn a_history_that_cannot_be_written_leaves_the_confirmation_on_the_bar() {
     );
 }
 
+// Failure modes: a learned word takes the place of a dictation or a message on the bar, is never
+// told, or offers no way back.
+#[test]
+fn a_learned_word_waits_for_the_bar_to_be_free() {
+    let word = |term: &str| LearnedWord {
+        entry_id: inflect_core::VocabId::new(term),
+        term: term.to_owned(),
+        heard: "Katelyn".to_owned(),
+        created: true,
+    };
+    let at = Duration::from_millis(220);
+    let mut p = delivering();
+    let early = p.handle(AppEvent::WordLearned(word("Kaitlyn")), at);
+    assert_eq!(early.bar, BarAction::Unchanged, "a dictation is under way");
+
+    let done = p.handle(
+        AppEvent::DictationFinished(Box::new(sample_entry(None))),
+        at,
+    );
+    p.handle(AppEvent::StatusChanged(EngineStatus::Ready), at);
+    assert!(matches!(p.visible_bar(), Some(BarState::Inserted(_))));
+    p.handle(AppEvent::WordLearned(word("Jonas")), at);
+
+    let free = p.handle(
+        AppEvent::TimerFired(timer_set_id(&done, AppTimer::Dismiss)),
+        at,
+    );
+    let first = BarState::Learned(word("Kaitlyn"));
+    assert_eq!(first.button(), Some(crate::BarButton::Undo));
+    assert_eq!(free.bar, BarAction::Show(first));
+    assert_eq!(timer_set_delay(&free, AppTimer::Dismiss), NOTICE_DURATION);
+
+    let undone = p.handle(AppEvent::NoticeAnswered, at);
+    assert_eq!(
+        undone.bar,
+        BarAction::Show(BarState::Learned(word("Jonas")))
+    );
+    let closed = p.handle(AppEvent::NoticeAnswered, at);
+    assert_eq!(closed.bar, BarAction::Hide);
+}
+
 // Failure modes: words that were not pasted, with History off, are gone without a word; or they
 // stay in memory once the bar no longer offers them.
 #[test]

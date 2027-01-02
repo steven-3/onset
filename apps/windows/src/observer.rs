@@ -7,7 +7,7 @@ use crate::presenter::AppEvent;
 use crate::tray_model::TrayMenuTrigger;
 use inflect_core::{
     AudioLevel, DownloadProgress, EngineObserver, EngineStatus, HistoryEntry, InflectError,
-    RecordingCue, RecordingSoundEvent, RecordingSounds,
+    LearnedWord, RecordingCue, RecordingSoundEvent, RecordingSounds,
 };
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -258,6 +258,13 @@ impl EngineObserver for WindowObserver {
     fn on_dictation_unsaved(&self, entry: HistoryEntry) {
         self.mailbox.push(QueuedEvent {
             event: AppEvent::DictationUnsaved(Box::new(entry)),
+            at: (self.now)(),
+        });
+    }
+
+    fn on_word_learned(&self, word: LearnedWord) {
+        self.mailbox.push(QueuedEvent {
+            event: AppEvent::WordLearned(word),
             at: (self.now)(),
         });
     }

@@ -53,6 +53,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("microphone-off", Permission(PermissionKind::Microphone)),
         ("model-missing", ModelMissing),
         ("not-pasted", NotPasted("Not pasted".into())),
+        (
+            "learned",
+            Learned(inflect_core::LearnedWord {
+                entry_id: inflect_core::VocabId::new("1"),
+                term: "Kaitlyn".into(),
+                heard: "Katelyn".into(),
+                created: true,
+            }),
+        ),
         ("model-not-chosen", NoModel(MODEL_NOT_CHOSEN.into())),
         (
             "error",

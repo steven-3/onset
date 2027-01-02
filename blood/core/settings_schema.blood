@@ -147,6 +147,7 @@ pub fn SettingDescriptor.help_on(d: SettingDescriptor, platform: SettingPlatform
     if platform is .Windows {
         if d.id == "mode" { return "The mode for every app that has no style of its own." }
         if about_history { return "Your history is stored on this PC." }
+        if d.id == "read_screen" { return "Spells names the way your window shows them, except in browsers. What Onset reads never leaves this PC." }
         if d.id == "app_styles.enabled" { return "Mail, chat and code apps get their own style. Other apps use your selected mode." }
     }
     d.help.clone()
@@ -343,8 +344,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Fix a name right after Onset types it, and Onset spells it your way from then on."
             kind: .Switch
             default_value: .Bool(defaults.learn_from_edits)
-            // The others follow once they read the text field after a paste.
-            platforms: [.MacOs]
+            // Linux follows once it reads the text field after a paste.
+            platforms: [.MacOs, .Windows]
         },
         SettingDescriptor {
             id: "read_screen"
@@ -353,8 +354,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Spells names the way your window shows them. What Onset reads never leaves this Mac."
             kind: .Switch
             default_value: .Bool(defaults.read_screen)
-            // The others follow once they read windows.
-            platforms: [.MacOs]
+            // Linux follows once it reads windows.
+            platforms: [.MacOs, .Windows]
         },
         SettingDescriptor {
             id: "live_words"

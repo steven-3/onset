@@ -209,7 +209,7 @@ fn app_of_window(hwnd: HWND, pid: u32) -> Option<WindowApp> {
     Some(WindowApp { exe_path, aumid })
 }
 
-fn is_focused_control_password(thread_id: u32) -> bool {
+pub(crate) fn is_focused_control_password(thread_id: u32) -> bool {
     FocusedControl::of_thread(thread_id)
         .is_some_and(|control| is_win32_password_edit(&control.class_name, control.style))
 }

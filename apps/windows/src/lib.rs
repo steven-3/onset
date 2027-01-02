@@ -18,6 +18,7 @@ pub mod update_model;
 pub mod updater;
 
 pub use draw::{draw, draw_pitch_icon};
+use inflect_core::LearnedWord;
 pub use inflect_core::{PermissionKind, RecordingTrigger};
 use std::collections::VecDeque;
 use tiny_skia::{IntRect, Pixmap};
@@ -59,6 +60,8 @@ pub enum BarState {
     Error(String),
     /// Words that were not pasted and that nothing else holds, and why.
     NotPasted(String),
+    /// A name the user corrected is spelled their way from now on.
+    Learned(LearnedWord),
 }
 
 /// What the button on the bar does.
@@ -69,6 +72,8 @@ pub enum BarButton {
     GetSpeechModel,
     /// Copies the words of `BarState::NotPasted`.
     CopyWords,
+    /// Takes the word of `BarState::Learned` out again.
+    Undo,
 }
 
 /// Oldest sample first.

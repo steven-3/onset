@@ -171,6 +171,9 @@ impl SettingDescriptor {
             (SettingPlatform::Windows, "history.enabled" | "history.retention_days") => {
                 "Your history is stored on this PC."
             }
+            (SettingPlatform::Windows, "read_screen") => {
+                "Spells names the way your window shows them, except in browsers. What Onset reads never leaves this PC."
+            }
             (SettingPlatform::Windows, "app_styles.enabled") => {
                 "Mail, chat and code apps get their own style. Other apps use your selected mode."
             }
@@ -414,8 +417,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Fix a name right after Onset types it, and Onset spells it your way from then on.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.learn_from_edits),
-            // The others follow once they read the text field after a paste.
-            platforms: &[SettingPlatform::MacOs],
+            // Linux follows once it reads the text field after a paste.
+            platforms: &[SettingPlatform::MacOs, SettingPlatform::Windows],
         },
         SettingDescriptor {
             id: "read_screen",
@@ -424,8 +427,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Spells names the way your window shows them. What Onset reads never leaves this Mac.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.read_screen),
-            // The others follow once they read windows.
-            platforms: &[SettingPlatform::MacOs],
+            // Linux follows once it reads windows.
+            platforms: &[SettingPlatform::MacOs, SettingPlatform::Windows],
         },
         SettingDescriptor {
             id: "live_words",

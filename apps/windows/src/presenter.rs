@@ -14,8 +14,8 @@ use inflect_core::copy::{
 };
 use inflect_core::tokens::duration_ms;
 use inflect_core::{
-    EngineStatus, HistoryEntry, HistoryStatus, InflectError, PermissionKind, RecordingTrigger,
-    Settings,
+    EngineStatus, HistoryEntry, HistoryStatus, InflectError, LearnedWord, PermissionKind,
+    RecordingTrigger, Settings,
 };
 use inflect_platform::windows::permissions_logic::MicrophoneSwitch;
 use std::collections::VecDeque;
@@ -130,6 +130,8 @@ pub enum AppEvent {
     DictationSaved,
     /// A dictation was not pasted, and History does not hold it. This is the last copy.
     DictationUnsaved(Box<HistoryEntry>),
+    /// The user corrected a name, and the vocabulary has it now.
+    WordLearned(LearnedWord),
     /// Copy on `BarState::NotPasted` worked.
     UnsavedCopied,
     EngineError(InflectError),
@@ -271,6 +273,8 @@ pub struct AppPresenter {
     visible_bar: Option<BarState>,
     /// What Copy on `BarState::NotPasted` copies, for as long as the bar shows it.
     unsaved: Option<Box<HistoryEntry>>,
+    /// Learned words the bar has not told yet, because it was showing something else.
+    learned: VecDeque<LearnedWord>,
     recording_trigger: Option<RecordingTrigger>,
     recording_started: Option<Duration>,
     recording_seconds: u32,
@@ -338,6 +342,7 @@ impl Default for AppPresenter {
             dialog_open: false,
             visible_bar: None,
             unsaved: None,
+            learned: VecDeque::new(),
             recording_trigger: None,
             recording_started: None,
             recording_seconds: 0,
@@ -473,6 +478,7 @@ impl AppPresenter {
                 return effects;
             }
             AppEvent::DictationUnsaved(entry) => self.handle_unsaved(entry, &mut effects),
+            AppEvent::WordLearned(word) => self.learned.push_back(word),
             AppEvent::UnsavedCopied => {
                 self.show_timed(BarState::Copied, CONFIRMATION_DURATION, &mut effects);
             }
@@ -610,9 +616,20 @@ impl AppPresenter {
             }
         }
 
+        self.tell_learned(&mut effects);
         effects.dialog = self.next_dialog();
         self.refresh_tray(&mut effects);
         effects
+    }
+
+    /// One learned word at a time, and never in the place of a dictation or a message.
+    fn tell_learned(&mut self, effects: &mut PresenterEffects) {
+        if self.visible_bar.is_none()
+            && !self.is_session_in_progress()
+            && let Some(word) = self.learned.pop_front()
+        {
+            self.show_timed(BarState::Learned(word), NOTICE_DURATION, effects);
+        }
     }
 
     fn handle_models(&mut self, news: News, no_microphone: bool, effects: &mut PresenterEffects) {
