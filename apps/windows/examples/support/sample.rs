@@ -97,6 +97,7 @@ pub fn sample_model() -> Model {
             rewrite: ModelState::Installed,
             ..ModelStates::default()
         },
+        speaker: inflect_windows::model_setup::SpeakerDownload::None,
     };
     let mut model = Model::new(host);
     let at = |days_ago: u64, hour: u64, minute: u64| {

@@ -33,7 +33,9 @@ pub fn heard(samples: &[f32], end: usize) -> Heard {
 /// The quietest and the loudest part.
 fn range(samples: &[f32]) -> (i64, i64) {
     let mut parts = samples
-        .chunks_exact(PART)
+        .as_chunks::<PART>()
+        .0
+        .iter()
         .map(|part| part.iter().map(|s| s * s).sum::<f32>());
     let Some(first) = parts.next() else {
         return (NOTHING, NOTHING);
