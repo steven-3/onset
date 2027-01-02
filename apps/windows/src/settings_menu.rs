@@ -4,6 +4,7 @@
 
 use crate::recent::{escape_mnemonics, one_line, one_line_preview};
 use crate::tray_model::windows_hotkey_label;
+use inflect_core::copy::FIX_SLIPS_OFF;
 use inflect_core::{
     HotkeyBinding, InflectError, Mode, ModeId, Result, SettingDescriptor, SettingKind,
     SettingListSource, SettingValue, Settings, WarmPolicy, language_menu, set_setting,
@@ -366,7 +367,11 @@ fn list_choices(
     };
     let mut list = Vec::new();
     if nullable {
-        list.push((DEFAULT_CHOICE.to_owned(), SettingValue::ListItem(None)));
+        let none = match source {
+            SettingListSource::Services => FIX_SLIPS_OFF,
+            _ => DEFAULT_CHOICE,
+        };
+        list.push((none.to_owned(), SettingValue::ListItem(None)));
     }
     for (at, choice) in found.iter().enumerate() {
         if at >= most && chosen != Some(at) {
@@ -386,6 +391,7 @@ fn list_choices(
             // The id of a microphone is a code that says nothing to a person.
             SettingListSource::Microphones if gone => "Chosen microphone (not connected)".into(),
             SettingListSource::Microphones => "Chosen microphone".into(),
+            SettingListSource::Services => format!("{} (not connected)", one_line_preview(now)),
             _ if gone => format!("{} (not installed)", one_line_preview(now)),
             _ => one_line_preview(now),
         };

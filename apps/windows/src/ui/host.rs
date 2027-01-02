@@ -3,7 +3,7 @@
 
 use super::canvas::Ink;
 use crate::first_run::problem_line;
-use crate::model_setup::{ModelRole, ModelState, ModelStates, Problem};
+use crate::model_setup::{ModelRole, ModelState, ModelStates, Problem, SpeakerDownload};
 use crate::settings_menu::SettingChange;
 use crate::tray_model::{
     OPEN_MICROPHONE_SETTINGS, TrayCommand, TrayStatusContext, mic_is_off, microphone_advice,
@@ -77,6 +77,7 @@ pub struct HostState {
     pub update: UpdateState,
     /// How far each model is. What is installed is read from its folder.
     pub models: ModelStates,
+    pub speaker: SpeakerDownload,
 }
 
 impl HostState {
@@ -99,6 +100,7 @@ impl HostState {
             start_at_sign_in,
             update,
             models: ctx.models.clone(),
+            speaker: SpeakerDownload::None,
         }
     }
 }
@@ -192,6 +194,8 @@ pub enum WindowCommand {
     Run(TrayCommand),
     Download(ModelRole),
     CancelDownload(ModelRole),
+    DownloadSpeaker,
+    CancelSpeaker,
     OpenMicrophoneSettings,
     OpenLogFolder,
 }

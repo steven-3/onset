@@ -5,7 +5,9 @@
 //! optional rewriting model, which only the person asks for. The others of the catalog come when
 //! the person chooses one in the window.
 
-use inflect_core::{DownloadPhase, DownloadProgress, InflectError, WebFault, rename_replacing};
+use inflect_core::{
+    DownloadPhase, DownloadProgress, InflectError, SPEAKER_MODEL, WebFault, rename_replacing,
+};
 use inflect_models::{RETRY_DELAYS, SpaceShort};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -100,6 +102,39 @@ impl ModelStates {
                 self.others.push((at, state));
             }
         }
+    }
+}
+
+/// The download of the speaker model for "Write only my voice". The engine runs it, when the
+/// setting is turned on and after a start that finds it unfinished.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SpeakerDownload {
+    #[default]
+    None,
+    Runs(ModelState),
+    /// Why it ended, in the engine's words.
+    Failed(String),
+}
+
+impl SpeakerDownload {
+    /// `None` for another model.
+    pub fn of(progress: &DownloadProgress) -> Option<Self> {
+        if progress.model_id.as_str() != SPEAKER_MODEL {
+            return None;
+        }
+        Some(match (Progress::of(progress), &progress.phase) {
+            (Some(Progress::Connecting), _) => Self::Runs(ModelState::Downloading(None)),
+            (Some(Progress::Percent(share)), _) => Self::Runs(ModelState::Downloading(Some(share))),
+            (Some(Progress::Checking), _) => Self::Runs(ModelState::Checking),
+            (None, DownloadPhase::Failed { message }) if message != "cancelled" => {
+                Self::Failed(message.clone())
+            }
+            (None, _) => Self::None,
+        })
+    }
+
+    pub fn runs(&self) -> bool {
+        matches!(self, Self::Runs(_))
     }
 }
 

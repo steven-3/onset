@@ -148,6 +148,7 @@ pub fn SettingDescriptor.help_on(d: SettingDescriptor, platform: SettingPlatform
     if platform is .Windows {
         if d.id == "mode" { return "The mode for every app that has no style of its own." }
         if about_history { return "Your history is stored on this PC." }
+        if d.id == "read_screen" { return "Spells names the way your window shows them, except in browsers. What Onset reads never leaves this PC." }
         if d.id == "app_styles.enabled" { return "Mail, chat and code apps get their own style. Other apps use your selected mode." }
     }
     d.help.clone()
@@ -335,8 +336,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: onset.core.copy.FIX_SLIPS_ABOUT.clone()
             kind: .PlatformList { source: .Services, nullable: true }
             default_value: .ListItem(if defaults.fix_slips is .Some(id) { .Some(id.text.clone()) } else { .None })
-            // The engine does it on every desktop. Only the Mac has the control so far.
-            platforms: [.MacOs]
+            platforms: [.MacOs, .Windows]
         },
         SettingDescriptor {
             id: "learn_from_edits"
@@ -345,8 +345,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Fix a name right after Onset types it, and Onset spells it your way from then on."
             kind: .Switch
             default_value: .Bool(defaults.learn_from_edits)
-            // Windows follows once it reads the text field after a paste.
-            platforms: [.MacOs, .Ios]
+            // Linux follows once it reads the text field after a paste.
+            platforms: [.MacOs, .Windows, .Ios]
         },
         SettingDescriptor {
             id: "read_screen"
@@ -355,8 +355,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Spells names the way your window shows them. What Onset reads never leaves this Mac."
             kind: .Switch
             default_value: .Bool(defaults.read_screen)
-            // The others follow once they read windows.
-            platforms: [.MacOs]
+            // Linux follows once it reads windows.
+            platforms: [.MacOs, .Windows]
         },
         SettingDescriptor {
             id: "live_words"
@@ -375,8 +375,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: onset.core.copy.OWN_VOICE_ABOUT.clone()
             kind: .Switch
             default_value: .Bool(defaults.own_voice)
-            // The speech helper can do it on Windows too, where nobody has tried it yet.
-            platforms: [.MacOs, .Ios]
+            platforms: [.MacOs, .Windows, .Ios]
         },
         SettingDescriptor {
             id: "mic_device"

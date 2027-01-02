@@ -172,6 +172,9 @@ impl SettingDescriptor {
             (SettingPlatform::Windows, "history.enabled" | "history.retention_days") => {
                 "Your history is stored on this PC."
             }
+            (SettingPlatform::Windows, "read_screen") => {
+                "Spells names the way your window shows them, except in browsers. What Onset reads never leaves this PC."
+            }
             (SettingPlatform::Windows, "app_styles.enabled") => {
                 "Mail, chat and code apps get their own style. Other apps use your selected mode."
             }
@@ -406,8 +409,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
                 nullable: true,
             },
             default: SettingValue::ListItem(defaults.fix_slips.map(|id| id.0)),
-            // The engine does it on every desktop. Only the Mac has the control so far.
-            platforms: &[SettingPlatform::MacOs],
+            platforms: &[SettingPlatform::MacOs, SettingPlatform::Windows],
         },
         SettingDescriptor {
             id: "learn_from_edits",
@@ -416,8 +418,12 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Fix a name right after Onset types it, and Onset spells it your way from then on.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.learn_from_edits),
-            // Windows follows once it reads the text field after a paste.
-            platforms: &[SettingPlatform::MacOs, SettingPlatform::Ios],
+            // Linux follows once it reads the text field after a paste.
+            platforms: &[
+                SettingPlatform::MacOs,
+                SettingPlatform::Windows,
+                SettingPlatform::Ios,
+            ],
         },
         SettingDescriptor {
             id: "read_screen",
@@ -426,8 +432,8 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: "Spells names the way your window shows them. What Onset reads never leaves this Mac.",
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.read_screen),
-            // The others follow once they read windows.
-            platforms: &[SettingPlatform::MacOs],
+            // Linux follows once it reads windows.
+            platforms: &[SettingPlatform::MacOs, SettingPlatform::Windows],
         },
         SettingDescriptor {
             id: "live_words",
@@ -446,8 +452,11 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: OWN_VOICE_ABOUT,
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.own_voice),
-            // The speech helper can do it on Windows too, where nobody has tried it yet.
-            platforms: &[SettingPlatform::MacOs, SettingPlatform::Ios],
+            platforms: &[
+                SettingPlatform::MacOs,
+                SettingPlatform::Windows,
+                SettingPlatform::Ios,
+            ],
         },
         SettingDescriptor {
             id: "mic_device",

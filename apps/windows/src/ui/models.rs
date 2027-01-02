@@ -24,7 +24,7 @@ use inflect_core::copy::{
 };
 use inflect_core::tokens::{colors, layout, space};
 use inflect_core::{
-    InstalledModel, LanguageModels, ModelId, ModelKind, ModelSpec, SettingValue, language_model,
+    InstalledModel, LanguageModels, ModelKind, ModelSpec, SettingValue, language_model,
 };
 
 /// The setting that holds the speech model.
@@ -66,7 +66,7 @@ pub fn view(model: &Model) -> Node {
 
 /// The installed model that the engine takes. For speech, the one that is set, and the
 /// recommended one when none is.
-fn in_use(model: &Model, kind: ModelKind) -> Option<&ModelId> {
+pub(super) fn in_use(model: &Model, kind: ModelKind) -> Option<&ModelSpec> {
     let here = installed_models(model);
     let settings = &model.host.settings;
     let chosen = settings.speech_model.as_ref();
@@ -77,7 +77,7 @@ fn in_use(model: &Model, kind: ModelKind) -> Option<&ModelId> {
         ModelKind::Llm => language_model(here, chosen_rewriting_model(settings), false),
         ModelKind::Speaker => None,
     };
-    found.map(|it| &it.spec.id)
+    found.map(|it| &it.spec)
 }
 
 fn installed_models(model: &Model) -> &[InstalledModel] {
@@ -152,7 +152,7 @@ fn about_line(spec: &ModelSpec) -> Node {
 
 fn installed_row(model: &Model, spec: &ModelSpec) -> Node {
     let id = spec.id.as_str();
-    let is_in_use = in_use(model, spec.kind) == Some(&spec.id);
+    let is_in_use = in_use(model, spec.kind).is_some_and(|it| it.id == spec.id);
     let delete = Msg::Confirm(Box::new(Confirm {
         title: delete_question(&spec.name),
         about: MODEL_DELETE_ABOUT.to_owned(),
@@ -315,7 +315,7 @@ pub fn license_sheet(model: &Model, role: ModelRole, license: &ModelLicense) -> 
 }
 
 /// How far a download is, under the row of its model.
-fn how_far(spec: &ModelSpec, state: ModelState) -> Node {
+pub(super) fn how_far(spec: &ModelSpec, state: ModelState) -> Node {
     let (percent, said) = match state {
         ModelState::Downloading(Some(percent)) => (Some(percent), format!("{percent}%")),
         ModelState::Checking => (Some(100), MODEL_CHECKING.to_owned()),
@@ -343,7 +343,7 @@ fn how_far(spec: &ModelSpec, state: ModelState) -> Node {
 }
 
 /// A button whose word is the same in every row. A screen reader hears the model too.
-fn labelled_button(
+pub(super) fn labelled_button(
     id: String,
     kind: Kind,
     symbol: Option<Icon>,

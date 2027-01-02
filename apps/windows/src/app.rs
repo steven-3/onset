@@ -39,7 +39,8 @@ use crate::updater::Updater;
 use crate::win_sounds::spawn_windows_sound_worker;
 use crate::{BarButton, BarState, RecordingBar, Theme};
 use inflect_core::{
-    DataPaths, EngineObserver, HotkeyArmState, PermissionKind, SettingValue, Settings,
+    DataPaths, EngineObserver, HotkeyArmState, ModelId, PermissionKind, SPEAKER_MODEL,
+    SettingValue, Settings,
 };
 use inflect_engine::{Engine, LogMode};
 use inflect_models::{
@@ -551,12 +552,35 @@ impl AppHost {
                         models.send(Msg::Cancel(role));
                     }
                 }
+                WindowCommand::DownloadSpeaker => {
+                    self.ask_engine(|engine| {
+                        engine.start_model_download(&ModelId::new(SPEAKER_MODEL))
+                    });
+                }
+                WindowCommand::CancelSpeaker => {
+                    self.ask_engine(|engine| {
+                        engine
+                            .cancel_model_download(&ModelId::new(SPEAKER_MODEL))
+                            .map(drop)
+                    });
+                }
                 // Both may pump messages. What they recorded is handled by the loop this is in.
                 WindowCommand::OpenMicrophoneSettings => {
                     self.open_microphone_settings();
                 }
                 WindowCommand::OpenLogFolder => self.open_log_folder(),
             }
+        }
+    }
+
+    /// Not during a dictation, which the engine's thread is busy with.
+    fn ask_engine(&mut self, ask: impl FnOnce(&Engine) -> inflect_core::Result<()>) {
+        if self.presenter.is_session_in_progress() {
+            return;
+        }
+        if let Some(Err(err)) = self.engine.as_ref().map(ask) {
+            let now = self.origin.elapsed();
+            self.dispatch_event(AppEvent::ActionError(user_error_message(&err)), now);
         }
     }
 
@@ -622,6 +646,12 @@ impl AppHost {
                 self.dispatch_event(AppEvent::ModelChosen(ModelRole::Speech), now);
             }
             BarButton::CopyWords => self.copy_unsaved(),
+            BarButton::Undo => {
+                if let Some(BarState::Learned(word)) = self.presenter.visible_bar().cloned() {
+                    self.dispatch_event(AppEvent::NoticeAnswered, now);
+                    self.ask_engine(|engine| engine.undo_learned(&word).map(drop));
+                }
+            }
         }
     }
 

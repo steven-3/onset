@@ -108,6 +108,9 @@ pub(super) enum RunKind {
 #[derive(Default)]
 pub(super) struct GateState {
     pub(super) run: Option<RunKind>,
+    /// The run hears again what the recognizer has words for already, on a PC where that takes
+    /// long. The release takes those words.
+    pub(super) again: bool,
     /// The key is up: no preview may start.
     pub(super) finishing: bool,
     pub(super) closing: bool,
@@ -139,7 +142,7 @@ impl RunGate {
     fn finishing(&self, cancel: &CancelToken) {
         let mut state = self.lock();
         state.finishing = true;
-        if state.run == Some(RunKind::Preview) {
+        if state.run == Some(RunKind::Preview) || state.again {
             cancel.cancel();
         }
     }
@@ -182,7 +185,21 @@ impl RunControl {
     }
 
     fn end(&self) {
-        self.gate.lock().run = None;
+        let mut state = self.gate.lock();
+        state.run = None;
+        state.again = false;
+    }
+
+    fn is_finishing(&self) -> bool {
+        self.gate.lock().finishing
+    }
+
+    /// The run under way goes on to hear its sound once more, until the key comes up. Returns
+    /// `false` when it is up.
+    fn may_run_again(&self) -> bool {
+        let mut state = self.gate.lock();
+        state.again = !state.finishing;
+        state.again
     }
 }
 
@@ -529,19 +546,32 @@ impl ClauseDecoder<'_> {
             }
         };
         let part = start..start + samples.len();
-        own_voice.look(part.end);
+        let slow = own_voice.is_slow();
+        own_voice.take_in();
+        if slow && self.runs.is_finishing() {
+            own_voice.stop_looking();
+        } else {
+            own_voice.look(part.end);
+        }
         let known = user(&own_voice);
         let mut decoded = self.decode(&known, start_ms, silence_fill, force_word_timings, None);
         let decoded_at = Instant::now();
+        let late = if slow { Duration::ZERO } else { LATE_LOOK };
         let changed = own_voice.learn(&part, || {
             self.runs.cancel.is_cancelled()
-                || (self.runs.gate.lock().finishing && decoded_at.elapsed() >= LATE_LOOK)
+                || (self.runs.is_finishing() && decoded_at.elapsed() >= late)
         });
-        if changed && matches!(decoded, Ok(Decoded::Clause(_) | Decoded::Silent)) {
+        if changed
+            && matches!(decoded, Ok(Decoded::Clause(_) | Decoded::Silent))
+            && (!slow || self.runs.may_run_again())
+        {
             let user = user(&own_voice);
             let again = self.decode(&user, start_ms, silence_fill, force_word_timings, None);
-            // When the recognizer fails now, the words it heard before stay.
-            if again.is_ok() {
+            // When the recognizer fails now, or the key comes up on a slow PC, the words it heard
+            // before stay.
+            let released =
+                slow && self.runs.is_finishing() && matches!(again, Ok(Decoded::Cancelled));
+            if again.is_ok() && !released {
                 decoded = again;
             }
         }
@@ -1392,6 +1422,29 @@ pub(super) fn run_pause_chunked_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_release_ends_a_second_decode_and_lets_none_begin() {
+        let runs = RunControl {
+            gate: Arc::default(),
+            cancel: CancelToken::new(),
+            alive: Arc::new(AtomicBool::new(true)),
+        };
+        // The first decode is what the release waits for, and goes on.
+        assert!(runs.begin(RunKind::Ahead));
+        runs.gate.finishing(&runs.cancel);
+        assert!(!runs.cancel.is_cancelled());
+        assert!(!runs.may_run_again());
+        runs.end();
+
+        runs.gate.lock().finishing = false;
+        assert!(runs.begin(RunKind::Commit));
+        assert!(runs.may_run_again());
+        runs.gate.finishing(&runs.cancel);
+        assert!(runs.cancel.is_cancelled());
+        runs.end();
+        assert!(!runs.gate.lock().again);
+    }
 
     #[test]
     fn a_preview_adds_words_and_leaves_the_ones_before_as_they_stand() {

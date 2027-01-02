@@ -1,15 +1,20 @@
 //! Hears who speaks when in a dictation, so that the recognizer gets only the user's words.
 //! `inflect_core::own_voice` decides who the user is and which sound to leave out.
+//!
+//! On a graphics chip a look takes about as long as the decode beside it. On a processor it takes
+//! the recognizer's own cores, so there the speaker model is `slow`: it looks while the user
+//! talks, on one core and behind everything else, and stops when the key comes up. What it has not
+//! heard by then is written down.
 
 use super::*;
 use inflect_core::own_voice::{Turn, Voices, remember, silenced, voices, without};
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use transcribe_cpp::{
-    DiarizeExtension, DiarizeOptions, DiarizeSession, Nemotron3DiarDiarizeOptions,
-    Nemotron3DiarPreset,
+    DiarizeExtension, DiarizeOptions, DiarizeSession, DiarizeSessionOptions,
+    Nemotron3DiarDiarizeOptions, Nemotron3DiarPreset,
 };
 
 /// The most sound one look hears. The model takes up to 27.2 s in a single pass.
@@ -19,6 +24,11 @@ const WINDOW_MS: u32 = 27_000;
 const OVERDUE_MS: u32 = 20_000;
 /// The least sound that can hold two people.
 const LEAST_MS: u32 = 1_500;
+/// A slow model looks again after this much new sound, and rests as long as its last look took.
+const SLOW_MS: u32 = 2_000;
+/// How long after a dictation a slow model hears the whole of it, to learn how the user sounds.
+/// Until then the words are rewritten and pasted.
+const AFTERWARDS: Duration = Duration::from_secs(2);
 
 /// The speaker model, once it is loaded.
 pub(super) type LoadedVoiceModel = Arc<OnceLock<VoiceModel>>;
@@ -32,6 +42,8 @@ struct Known {
     sound: Vec<f32>,
     /// There is more in `sound` than whoever keeps it was told.
     news: bool,
+    /// Counts the dictations.
+    dictation: u64,
 }
 
 impl KnownVoice {
@@ -40,13 +52,25 @@ impl KnownVoice {
     }
 
     pub(super) fn set(&self, sound: Vec<f32>) {
-        *self.lock() = Known { sound, news: false };
+        let mut known = self.lock();
+        known.sound = sound;
+        known.news = false;
     }
 
     fn remember(&self, alone: &[f32]) {
         let mut known = self.lock();
         remember(&mut known.sound, alone);
         known.news = true;
+    }
+
+    fn dictation(&self) -> u64 {
+        self.lock().dictation
+    }
+
+    fn next_dictation(&self) -> u64 {
+        let mut known = self.lock();
+        known.dictation += 1;
+        known.dictation
     }
 
     pub(super) fn news(&self) -> Option<Vec<f32>> {
@@ -58,27 +82,41 @@ impl KnownVoice {
 /// The speaker model, loaded beside the speech model.
 pub(super) struct VoiceModel {
     model: Model,
+    /// It runs on the processor.
+    slow: bool,
 }
 
 impl VoiceModel {
     pub(super) fn load(path: &Path, config: &NativeConfig) -> Result<Self> {
         let model = load_model_raw(path, config)?;
-        let voices = Self { model };
-        // The first pass compiles the shaders. No dictation is to wait for that.
-        let _ = voices
-            .speakers()?
-            .voices(&[0.0; WARM_UP_SILENCE_SAMPLES * 4], &[], &[]);
+        let slow = model.backend().eq_ignore_ascii_case("cpu");
+        let voices = Self { model, slow };
+        if !slow {
+            // The first pass compiles the shaders. No dictation is to wait for that.
+            let _ = voices.speakers(&CancelToken::new())?.voices(
+                &[0.0; WARM_UP_SILENCE_SAMPLES * 4],
+                &[],
+                &[],
+            );
+        }
         Ok(voices)
     }
 
     /// Starts to listen to one dictation.
     fn listen(&self, known: KnownVoice) -> Result<Listener> {
-        let mut speakers = self.speakers()?;
+        let cancel = CancelToken::new();
+        let mut speakers = self.speakers(&cancel)?;
+        #[cfg(windows)]
+        let slow = self.slow;
         let (sound_tx, sound_rx) = mpsc::channel::<Look>();
         let (found_tx, found_rx) = mpsc::channel();
         thread::Builder::new()
             .name("inflect-stt-own-voice".to_owned())
             .spawn(move || {
+                #[cfg(windows)]
+                if slow {
+                    inflect_core::windows_helper::work_behind_the_others();
+                }
                 // Where only others speak, as the look before found.
                 let mut others = Vec::new();
                 for look in sound_rx {
@@ -102,14 +140,19 @@ impl VoiceModel {
             looks: sound_tx,
             found: found_rx,
             open: 0,
+            cancel,
         })
     }
 
-    fn speakers(&self) -> Result<Speakers> {
-        let session = self
+    fn speakers(&self, cancel: &CancelToken) -> Result<Speakers> {
+        let options = DiarizeSessionOptions {
+            n_threads: i32::from(self.slow),
+        };
+        let mut session = self
             .model
-            .diarize_session()
+            .diarize_session_with(&options)
             .map_err(|err| InflectError::Stt(format!("speaker session init failed: {err}")))?;
+        session.set_cancel_token(cancel);
         let mut options = DiarizeOptions::default();
         let preset = Nemotron3DiarDiarizeOptions {
             preset: Some(Nemotron3DiarPreset::VeryHighLatency),
@@ -126,6 +169,7 @@ struct Listener {
     found: Receiver<Found>,
     /// Looks not answered yet.
     open: usize,
+    cancel: CancelToken,
 }
 
 /// Follows one dictation.
@@ -135,21 +179,45 @@ pub(super) struct OwnVoice {
     /// From the first look after the speaker model is loaded.
     listener: Option<Listener>,
     heard: Heard,
+    slow: bool,
+    /// When the last look began, and until when a slow model rests after one.
+    began: Instant,
+    rests_until: Instant,
+    dictation: u64,
 }
 
 impl OwnVoice {
     pub(super) fn new(model: LoadedVoiceModel, known: KnownVoice) -> Self {
+        let now = Instant::now();
         Self {
+            dictation: known.next_dictation(),
             model,
             known,
             listener: None,
             heard: Heard::default(),
+            slow: false,
+            began: now,
+            rests_until: now,
         }
     }
 
+    /// Whether the speaker model takes its time from the recognizer.
+    pub(super) fn is_slow(&self) -> bool {
+        self.slow
+    }
+
     pub(super) fn hear(&mut self, samples: &[f32]) {
+        self.slow |= self.model.get().is_some_and(|model| model.slow);
         self.heard.hear(samples);
-        if self.heard.overdue() {
+        let due = if self.slow {
+            self.take_in();
+            self.listener.as_ref().is_none_or(|it| it.open == 0)
+                && Instant::now() >= self.rests_until
+                && self.heard.unheard() >= ms_to_samples(SLOW_MS)
+        } else {
+            self.heard.overdue()
+        };
+        if due {
             self.look(self.heard.end());
         }
     }
@@ -165,6 +233,26 @@ impl OwnVoice {
             && listener.looks.send(look).is_ok()
         {
             listener.open += 1;
+            self.began = Instant::now();
+        }
+    }
+
+    /// What the looks that are done found. Waits for none.
+    pub(super) fn take_in(&mut self) {
+        let Some(listener) = &mut self.listener else {
+            return;
+        };
+        while let Ok((start, end, voices)) = listener.found.try_recv() {
+            listener.open -= 1;
+            self.heard.learn(start, end, voices);
+            self.rests_until = Instant::now() + self.began.elapsed();
+        }
+    }
+
+    /// Stops the look under way, which then found nothing.
+    pub(super) fn stop_looking(&self) {
+        if let Some(listener) = self.listener.as_ref().filter(|it| it.open > 0) {
+            listener.cancel.cancel();
         }
     }
 
@@ -201,7 +289,34 @@ impl OwnVoice {
     }
 
     /// The dictation is over. When nobody but the user spoke in it, that is how they sound.
-    pub(super) fn end(self) {
+    pub(super) fn end(mut self) {
+        if !self.slow {
+            return self.remember();
+        }
+        self.stop_looking();
+        let _ = thread::Builder::new()
+            .name("inflect-stt-own-voice-end".to_owned())
+            .spawn(move || {
+                thread::sleep(AFTERWARDS);
+                let (known, dictation) = (self.known.clone(), self.dictation);
+                let is_over = || known.dictation() != dictation;
+                if is_over() {
+                    return;
+                }
+                if let Some(listener) = &self.listener {
+                    listener.cancel.reset();
+                }
+                self.look(self.heard.end());
+                self.learn(&(0..0), is_over);
+                if is_over() {
+                    self.stop_looking();
+                } else {
+                    self.remember();
+                }
+            });
+    }
+
+    fn remember(self) {
         let heard_all = self.listener.is_some_and(|listener| listener.open == 0);
         if let Some(alone) = self.heard.alone.filter(|_| heard_all) {
             self.known.remember(&alone);
@@ -280,7 +395,12 @@ impl Heard {
     }
 
     fn overdue(&self) -> bool {
-        self.end() - self.looked >= ms_to_samples(OVERDUE_MS)
+        self.unheard() >= ms_to_samples(OVERDUE_MS)
+    }
+
+    /// How much sound no look has heard.
+    fn unheard(&self) -> usize {
+        self.end() - self.looked
     }
 
     /// The newest sound up to `end`, unless a look heard it already.
@@ -355,6 +475,7 @@ mod tests {
             looks: mpsc::channel().0,
             found: mpsc::channel().1,
             open,
+            cancel: CancelToken::new(),
         });
         for (start, found) in looks {
             own_voice.heard.learn(start, start + 20 * SECOND, found);
@@ -447,6 +568,7 @@ mod tests {
             looks,
             found,
             open: 0,
+            cancel: CancelToken::new(),
         });
         own_voice.look(3 * SECOND);
         assert!(!own_voice.learn(&part, || true));
@@ -464,5 +586,40 @@ mod tests {
             [0.0; 100]
         );
         assert!(!own_voice.learn(&part, || false));
+    }
+
+    #[test]
+    fn a_slow_model_looks_while_the_user_talks_and_rests_after_it() {
+        let (looks, sound) = mpsc::channel();
+        let (found_tx, found) = mpsc::channel();
+        let mut own_voice = OwnVoice::new(LoadedVoiceModel::default(), KnownVoice::default());
+        own_voice.slow = true;
+        own_voice.listener = Some(Listener {
+            looks,
+            found,
+            open: 0,
+            cancel: CancelToken::new(),
+        });
+        own_voice.hear(&vec![0.5; SECOND]);
+        assert!(sound.try_recv().is_err(), "too little of it is new");
+        own_voice.hear(&vec![0.5; SECOND]);
+        assert_eq!(sound.recv().unwrap().end(), 2 * SECOND);
+        own_voice.hear(&vec![0.5; 4 * SECOND]);
+        assert!(sound.try_recv().is_err(), "one look at a time");
+
+        // The look took a minute, so the next one waits.
+        own_voice.began = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+        let other = || others(vec![0..SECOND]);
+        found_tx.send((0, 2 * SECOND, other())).unwrap();
+        own_voice.hear(&vec![0.5; 4 * SECOND]);
+        assert!(sound.try_recv().is_err(), "it rests");
+        assert_eq!(own_voice.only_user(&[0.5; 10], SECOND / 2)[..], [0.0; 10]);
+        own_voice.rests_until = Instant::now();
+        own_voice.hear(&[0.5; 1]);
+        assert!(sound.try_recv().is_ok());
+
+        // The key comes up.
+        own_voice.stop_looking();
+        assert!(own_voice.listener.unwrap().cancel.is_cancelled());
     }
 }

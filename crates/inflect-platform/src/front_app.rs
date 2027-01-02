@@ -1,6 +1,10 @@
 use inflect_core::{AppContext, FrontApp, Result};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use inflect_core::{PastedField, ScreenText};
 #[cfg(target_os = "macos")]
-use inflect_core::{PastedField, SecretField, WebPage};
+use inflect_core::{SecretField, WebPage};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::time::Duration;
 
 #[derive(Debug, Default)]
 pub struct PlatformFrontApp;
@@ -74,15 +78,25 @@ impl FrontApp for PlatformFrontApp {
         crate::windows::front_app_names()
     }
 
-    // Windows keeps the default for now: it reads no windows yet.
+    // Linux keeps the default: it reads no windows yet.
     #[cfg(target_os = "macos")]
-    fn screen_text(&self, budget: std::time::Duration) -> Option<inflect_core::ScreenText> {
+    fn screen_text(&self, budget: Duration) -> Option<ScreenText> {
         crate::macos::screen_text::read(budget)
     }
 
-    // Windows keeps the default for now: it notices no corrections yet.
+    #[cfg(target_os = "windows")]
+    fn screen_text(&self, budget: Duration) -> Option<ScreenText> {
+        crate::windows::screen_text(budget)
+    }
+
+    // Linux keeps the default: it notices no corrections yet.
     #[cfg(target_os = "macos")]
     fn pasted_field(&self, app: &AppContext) -> Option<Box<dyn PastedField>> {
         crate::macos::pasted_field::pasted_field(app)
+    }
+
+    #[cfg(target_os = "windows")]
+    fn pasted_field(&self, app: &AppContext) -> Option<Box<dyn PastedField>> {
+        crate::windows::pasted_field(app)
     }
 }

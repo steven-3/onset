@@ -5,7 +5,7 @@ use super::{
     StopCaptureCmd, StyleState, elapsed_ms, epoch_ms,
 };
 use crate::engine::TranscriptionRun;
-use crate::log::ModelLoadKind;
+use crate::log::{HeardLogPayload, LogEvent, ModelLoadKind, heard};
 use inflect_audio::{SpeechGate, read_wav_16k_mono, trim_to_speech};
 use inflect_core::voice::is_guess_for_a_noise;
 use inflect_core::{
@@ -366,16 +366,44 @@ impl EngineActor {
         let tx = self.self_tx.clone();
         // A cancel from here on ends this turn, and with it a pass on the whole recording.
         let turn = self.interrupter.as_ref().map_or(0, |i| i.turn());
+        let log = self.log.clone();
+        let own_voice = self.settings.own_voice;
         let _ = thread::Builder::new()
             .name("inflect-stt".to_owned())
             .spawn(move || {
-                let (result, unheard) =
-                    run_transcribe_job(stt, job.captured, &job.stt_opts, &job.cancel_flag, turn);
-                let _ = tx.send(EngineMsg::TranscriptDone {
-                    session: job.session,
-                    result,
-                    unheard,
-                });
+                let PendingTranscribe {
+                    session,
+                    mut captured,
+                    stt_opts,
+                    cancel_flag,
+                } = job;
+                let samples = std::mem::take(&mut captured.samples);
+                let end = captured.speech.as_ref().map_or(0, |speech| speech.end);
+                let (result, keeps_sound) =
+                    run_transcribe_job(stt, captured, &samples, &stt_opts, &cancel_flag, turn);
+                let measure = |samples: &[f32]| {
+                    log.emit(LogEvent::DictationHeard(Box::new(HeardLogPayload {
+                        at_ms: epoch_ms(),
+                        session: session.0,
+                        sound: heard(samples, end),
+                        own_voice,
+                    })));
+                };
+                let done = |unheard| {
+                    let _ = tx.send(EngineMsg::TranscriptDone {
+                        session,
+                        result,
+                        unheard,
+                    });
+                };
+                if keeps_sound {
+                    measure(&samples);
+                    done(Some(samples));
+                } else {
+                    // After the words are on their way, so that nobody waits for it.
+                    done(None);
+                    measure(&samples);
+                }
             });
     }
 
@@ -793,71 +821,70 @@ fn hear_word_out(audio: &mut dyn AudioSource, hear: &mut dyn FnMut(&[f32]) -> bo
     }
 }
 
-/// Transcribes a finished capture. The second value is the audio, given back when the dictation
-/// was cancelled first and when the recognizer failed, so it can still go to History.
+/// Transcribes a finished capture, whose sound is `samples`. The second value says that the sound is
+/// still wanted: the dictation was cancelled first or the recognizer failed, so it can go to History.
 fn run_transcribe_job(
     stt: Arc<Mutex<Box<dyn SttEngine>>>,
     mut captured: CaptureOutput,
+    samples: &[f32],
     opts: &SttOptions,
     cancel_flag: &AtomicBool,
     turn: u64,
-) -> (Result<Transcript>, Option<Vec<f32>>) {
+) -> (Result<Transcript>, bool) {
     let sound = captured
         .sound
         .take()
         .filter(|_| captured.speech.is_none() && !cancel_flag.load(Ordering::SeqCst));
     let Some(sound) = sound else {
-        return transcribe_speech(stt, captured, opts, cancel_flag, turn);
+        return transcribe_speech(stt, captured, samples, opts, cancel_flag, turn);
     };
     // No voice, but a sound as loud as a word, and nothing of it went to the stream yet.
     if let Some(stream) = captured.stream.as_mut()
-        && stream.feed(&captured.samples[sound.clone()]).is_err()
+        && stream.feed(&samples[sound.clone()]).is_err()
     {
         captured.stream = None;
     }
     captured.speech = Some(sound);
-    let (heard, _) = transcribe_speech(stt, captured, opts, cancel_flag, turn);
+    let (heard, _) = transcribe_speech(stt, captured, samples, opts, cancel_flag, turn);
     // It was a noise far more often than a word, so a failure is not worth a message.
     let heard = heard
         .ok()
         .filter(|heard| !is_guess_for_a_noise(&heard.text))
         .unwrap_or_else(empty_transcript);
-    (Ok(heard), None)
+    (Ok(heard), false)
 }
 
 fn transcribe_speech(
     stt: Arc<Mutex<Box<dyn SttEngine>>>,
     captured: CaptureOutput,
+    samples: &[f32],
     opts: &SttOptions,
     cancel_flag: &AtomicBool,
     turn: u64,
-) -> (Result<Transcript>, Option<Vec<f32>>) {
-    let CaptureOutput {
-        samples,
-        stream,
-        speech,
-        ..
-    } = captured;
+) -> (Result<Transcript>, bool) {
+    let CaptureOutput { stream, speech, .. } = captured;
     if cancel_flag.load(Ordering::SeqCst) {
         drop(stream);
-        return (Ok(empty_transcript()), Some(samples));
+        return (Ok(empty_transcript()), true);
     }
 
     let Some(speech) = speech else {
-        return (Ok(empty_transcript()), None);
+        return (Ok(empty_transcript()), false);
     };
     if let Some(stream) = stream {
         // Holding the recognizer while the stream finishes makes a key press that comes
         // meanwhile open its stream on a helper thread, instead of waiting on the engine thread.
         let _held = stt.lock();
-        return giving_back(stream.finish(), samples);
+        let heard = stream.finish();
+        let failed = heard.is_err();
+        return (heard, failed);
     }
 
     let heard = {
         let trimmed = &samples[speech];
         let Ok(mut engine) = stt.lock() else {
             let poisoned = InflectError::Stt("stt lock poisoned".to_owned());
-            return (Err(poisoned), Some(samples));
+            return (Err(poisoned), true);
         };
         if cancel_flag.load(Ordering::SeqCst) {
             None
@@ -867,32 +894,24 @@ fn transcribe_speech(
                     // The recognizer stays held, as above.
                     let finished = stream.feed(trimmed).and_then(|()| stream.finish());
                     drop(engine);
-                    return giving_back(finished, samples);
+                    let failed = finished.is_err();
+                    return (finished, failed);
                 }
                 Err(InflectError::NotImplemented(_)) => {
                     Some(engine.transcribe_unless_interrupted(trimmed, opts, turn))
                 }
-                Err(err) => return (Err(err), Some(samples)),
+                Err(err) => return (Err(err), true),
             }
         } else {
             Some(engine.transcribe_unless_interrupted(trimmed, opts, turn))
         }
     };
     match heard {
-        None => (Ok(empty_transcript()), Some(samples)),
-        Some(Ok(Some(transcript))) => (Ok(transcript), None),
-        Some(Ok(None)) => (Ok(empty_transcript()), Some(samples)),
-        Some(Err(err)) => (Err(err), Some(samples)),
+        None => (Ok(empty_transcript()), true),
+        Some(Ok(Some(transcript))) => (Ok(transcript), false),
+        Some(Ok(None)) => (Ok(empty_transcript()), true),
+        Some(Err(err)) => (Err(err), true),
     }
-}
-
-/// `heard`, with the audio when it holds no transcript.
-fn giving_back(
-    heard: Result<Transcript>,
-    samples: Vec<f32>,
-) -> (Result<Transcript>, Option<Vec<f32>>) {
-    let unheard = heard.is_err().then_some(samples);
-    (heard, unheard)
 }
 
 pub(super) fn empty_transcript() -> Transcript {

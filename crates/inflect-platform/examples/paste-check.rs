@@ -825,7 +825,7 @@ mod macos_impl {
 
 #[cfg(target_os = "windows")]
 mod windows_impl {
-    use inflect_core::{DeliveryOutcome, FrontApp, InflectError, PasteBehavior};
+    use inflect_core::{DeliveryOutcome, FieldRead, FrontApp, InflectError, PasteBehavior};
     use inflect_platform::PlatformFrontApp;
     use inflect_platform::windows::WindowsTextInjector;
     use inflect_platform::windows::clipboard::{
@@ -1214,6 +1214,10 @@ mod windows_impl {
         );
 
         // Last: it writes into the field past the ARRIVED lines the checks above read.
+        let fields_ok = passed(
+            "reading the field and the window",
+            verify_field_and_window(&mut receiver, &front),
+        );
         let cursor_ok = passed(
             "character before the cursor",
             verify_char_before_cursor(&mut receiver, &front),
@@ -1227,6 +1231,7 @@ mod windows_impl {
             && copy_ok
             && no_restore_ok
             && cursor_ok
+            && fields_ok
         {
             println!("\nPASS");
             ExitCode::SUCCESS
@@ -1627,8 +1632,57 @@ mod windows_impl {
         let (app, looked) = front
             .current_and_char_before_cursor()
             .map_err(|e| e.to_string())?;
-        if before.is_some() || looked.is_some() || !app.is_some_and(|app| app.is_secure_field) {
-            return Err("a password field was read or not recognized".to_owned());
+        let Some(app) = app.filter(|app| app.is_secure_field) else {
+            return Err("a password field was not recognized".to_owned());
+        };
+        if before.is_some()
+            || looked.is_some()
+            || front.pasted_field(&app).is_some()
+            || front.screen_text(PLENTY).is_some()
+        {
+            return Err("a password field was read".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Wine's UI Automation may not tell the text of a field. What it tells must be right, and a
+    /// password field tells nothing. Runs before the check that leaves the field a password one.
+    fn verify_field_and_window(
+        receiver: &mut ReceiverHandle,
+        front: &PlatformFrontApp,
+    ) -> Result<(), String> {
+        const TEXT: &str = "Ask Kaitlyn about the lamp.";
+        receiver.put(TEXT, 11, 11);
+        receiver.ensure_focused()?;
+        let app = front.current().map_err(|e| e.to_string())?;
+        let app = app.ok_or("no app in front")?;
+        match front.pasted_field(&app) {
+            None => println!("reading the field: not told"),
+            Some(mut field) => {
+                let cursor = field.cursor();
+                let read = field.read(4..11);
+                let right = matches!(&read, FieldRead::Text(text)
+                    if text.text == "Kaitlyn" && text.start == 4 && !text.at_end);
+                println!("reading the field: cursor={cursor:?} right={right}");
+                if cursor.is_some_and(|at| at != 11) || (!right && read != FieldRead::Unreadable) {
+                    return Err(format!("cursor={cursor:?} read={read:?}"));
+                }
+            }
+        }
+        let started = Instant::now();
+        let screen = front.screen_text(Duration::from_millis(400));
+        println!(
+            "reading the window: {} in {:.1} ms",
+            screen
+                .as_ref()
+                .map_or("not told".to_owned(), |s| format!("{s:?}")),
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        if let Some(screen) = screen
+            && !screen.before_cursor.is_empty()
+            && (screen.before_cursor != "Ask Kaitlyn" || screen.app_name != app.app_name)
+        {
+            return Err("the window was read wrong".to_owned());
         }
         Ok(())
     }

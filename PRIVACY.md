@@ -19,6 +19,8 @@ When you hold the key, Onset reads the text of the window in front: what is visi
 
 Chrome, Brave and Edge make the text of a page readable only when an app turns that on in the browser. Onset does not, so it reads a page there only when something else, such as VoiceOver, has turned it on.
 
+On Windows, Onset reads no browser window at all for this, because Chrome does not say there which of its windows are private. It reads other windows through UI Automation, which needs no permission.
+
 ## The text you just dictated
 
 For up to three minutes after a paste, Onset looks at the words it typed and up to about 100 characters on each side, to see whether you correct the spelling of a name. It keeps only the pair it learned, such as "Katelyn" and "Kaitlyn", in your Vocabulary. Settings > General > **Learn from your corrections** turns that off.

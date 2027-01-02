@@ -8,19 +8,15 @@ use crate::windows::cursor_logic::{
 };
 use crate::windows::front_app::{FocusedControl, foreground_thread_and_pid};
 use crate::windows::front_app_logic::is_win32_password_edit;
+use crate::windows::uia::{self, Com};
 use std::hint::black_box;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
-    IUIAutomationTextPattern, IUIAutomationTextRange, TextPatternRangeEndpoint_End,
-    TextPatternRangeEndpoint_Start, TextUnit_Character, TextUnit_Line, UIA_IsPasswordPropertyId,
-    UIA_TextPatternId,
+    IUIAutomation, IUIAutomationCacheRequest, IUIAutomationTextPattern, IUIAutomationTextRange,
+    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character,
+    TextUnit_Line, UIA_IsPasswordPropertyId, UIA_TextPatternId,
 };
-use windows::core::Interface;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Globalization::{CP_ACP, CPINFO, GetCPInfo};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
@@ -30,11 +26,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const EM_GETSEL: u32 = 0x00B0;
 const EM_GETPASSWORDCHAR: u32 = 0x00D2;
-
-/// When UI Automation gives up on an app that does not answer. The dictation went ahead long
-/// before. An app asked for the first time may need more than the dictation waits, and is then
-/// ready for the next one.
-const GIVE_UP_AFTER_MS: u32 = 500;
 
 fn reader() -> &'static CursorReader {
     static READER: OnceLock<CursorReader> = OnceLock::new();
@@ -91,24 +82,26 @@ struct Automation {
     automation: IUIAutomation,
     /// Brings the password mark and the text along with the focused field, in one question.
     wanted: IUIAutomationCacheRequest,
+    // Last: the interfaces go before it.
+    _com: Com,
 }
 
 impl Automation {
     fn new() -> Option<Self> {
-        // SAFETY: Standard COM setup. This thread keeps COM for as long as it runs, and every
-        // interface below stays on it.
+        let com = Com::start()?;
+        // An app asked for the first time may need more than the dictation waits, and is then
+        // ready for the next one.
+        let automation = uia::automation(&com)?;
+        // SAFETY: Live interfaces of this thread, and every one below stays on it.
         unsafe {
-            CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok()?;
-            let automation: IUIAutomation =
-                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok()?;
-            if let Ok(limits) = automation.cast::<IUIAutomation2>() {
-                let _ = limits.SetConnectionTimeout(GIVE_UP_AFTER_MS);
-                let _ = limits.SetTransactionTimeout(GIVE_UP_AFTER_MS);
-            }
             let wanted = automation.CreateCacheRequest().ok()?;
             wanted.AddProperty(UIA_IsPasswordPropertyId).ok()?;
             wanted.AddPattern(UIA_TextPatternId).ok()?;
-            Some(Self { automation, wanted })
+            Some(Self {
+                automation,
+                wanted,
+                _com: com,
+            })
         }
     }
 

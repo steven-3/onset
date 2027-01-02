@@ -2,7 +2,8 @@ use crate::text::{Fonts, Line};
 use crate::{BarButton, BarState, Frame, Stage, Theme};
 use inflect_core::copy::{
     COPY, DOWNLOAD, MICROPHONE_ACCESS_OFF, OPEN_SETTINGS, STATUS_COPYING, STATUS_INSERTING,
-    STATUS_NO_SPEECH_MODEL, STATUS_REWRITING, STATUS_TRANSCRIBING, format_delivery_confirmation,
+    STATUS_NO_SPEECH_MODEL, STATUS_REWRITING, STATUS_TRANSCRIBING, UNDO,
+    format_delivery_confirmation, learned_word,
 };
 use inflect_core::tokens::{ColorPair, bar, colors, layout, radius, space, type_size};
 use inflect_core::{PermissionKind, RecordingTrigger};
@@ -32,6 +33,7 @@ impl BarState {
             Self::Permission(PermissionKind::Microphone) => Some(BarButton::OpenMicrophoneSettings),
             Self::ModelMissing => Some(BarButton::GetSpeechModel),
             Self::NotPasted(_) => Some(BarButton::CopyWords),
+            Self::Learned(_) => Some(BarButton::Undo),
             _ => None,
         }
     }
@@ -191,6 +193,7 @@ fn parts(state: &BarState, fonts: &Fonts, scale: f32) -> Vec<Part> {
         BarState::ModelMissing => message(Symbol::Trouble, STATUS_NO_SPEECH_MODEL, Some(DOWNLOAD)),
         BarState::NoModel(text) => message(Symbol::Trouble, text, None),
         BarState::NotPasted(text) => message(Symbol::Trouble, text, Some(COPY)),
+        BarState::Learned(word) => message(Symbol::Check, &learned_word(&word.term), Some(UNDO)),
         BarState::Notice(text) => vec![label(text, bar::WINDOWS_WIDTH - 2.0 * bar::INSET)],
         BarState::Error(message_text) => {
             let sentence = message_text.split(". ").next().unwrap_or(message_text);

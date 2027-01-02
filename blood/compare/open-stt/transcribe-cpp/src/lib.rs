@@ -110,14 +110,20 @@ impl Model {
     pub fn session_with(&self, _: &SessionOptions) -> Result<Session> {
         Ok(Session { heard: Transcript::default() })
     }
-    pub fn diarize_session(&self) -> Result<DiarizeSession> {
+    pub fn diarize_session_with(&self, _: &DiarizeSessionOptions) -> Result<DiarizeSession> {
         Ok(DiarizeSession)
     }
+}
+
+#[derive(Default)]
+pub struct DiarizeSessionOptions {
+    pub n_threads: i32,
 }
 
 pub struct DiarizeSession;
 
 impl DiarizeSession {
+    pub fn set_cancel_token(&mut self, _: &CancelToken) {}
     pub fn run(&mut self, _: &[f32], _: &DiarizeOptions) -> Result<Vec<SpeakerSegment>> {
         Ok(Vec::new())
     }

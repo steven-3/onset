@@ -1,6 +1,6 @@
 use crate::first_run::{Dialog, Microphone, PROCESSOR_TOO_OLD, problem_line};
 use crate::level::LevelRateLimiter;
-use crate::model_setup::{ModelRole, ModelState, ModelStates, Msg, News, Problem};
+use crate::model_setup::{ModelRole, ModelState, ModelStates, Msg, News, Problem, SpeakerDownload};
 use crate::settings_menu::MenuSettings;
 use crate::tray_model::{
     TrayConfirmation, TraySnapshot, TrayStatusContext, build_tray_snapshot, mic_is_off,
@@ -14,8 +14,8 @@ use inflect_core::copy::{
 };
 use inflect_core::tokens::duration_ms;
 use inflect_core::{
-    EngineStatus, HistoryEntry, HistoryStatus, InflectError, PermissionKind, RecordingTrigger,
-    Settings,
+    EngineStatus, HistoryEntry, HistoryStatus, InflectError, LearnedWord, PermissionKind,
+    RecordingTrigger, Settings,
 };
 use inflect_platform::windows::permissions_logic::MicrophoneSwitch;
 use std::collections::VecDeque;
@@ -130,6 +130,8 @@ pub enum AppEvent {
     DictationSaved,
     /// A dictation was not pasted, and History does not hold it. This is the last copy.
     DictationUnsaved(Box<HistoryEntry>),
+    /// The user corrected a name, and the vocabulary has it now.
+    WordLearned(LearnedWord),
     /// Copy on `BarState::NotPasted` worked.
     UnsavedCopied,
     EngineError(InflectError),
@@ -161,6 +163,8 @@ pub enum AppEvent {
         /// For `News::Welcome`: this PC has none.
         no_microphone: bool,
     },
+    /// How far the speaker model is.
+    SpeakerDownload(SpeakerDownload),
     /// A model's download was chosen in the window.
     ModelChosen(ModelRole),
     /// This PC cannot run Onset. The engine was not started.
@@ -257,6 +261,7 @@ pub struct AppPresenter {
     /// Latest mode list and active mode for the tray menu.
     menu_settings: MenuSettings,
     models: ModelStates,
+    speaker: SpeakerDownload,
     /// Windows refused the microphone when the last dictation opened it, though its settings
     /// allow it.
     mic_blocked: bool,
@@ -268,6 +273,8 @@ pub struct AppPresenter {
     visible_bar: Option<BarState>,
     /// What Copy on `BarState::NotPasted` copies, for as long as the bar shows it.
     unsaved: Option<Box<HistoryEntry>>,
+    /// Learned words the bar has not told yet, because it was showing something else.
+    learned: VecDeque<LearnedWord>,
     recording_trigger: Option<RecordingTrigger>,
     recording_started: Option<Duration>,
     recording_seconds: u32,
@@ -328,12 +335,14 @@ impl Default for AppPresenter {
             installing: false,
             menu_settings: MenuSettings::default(),
             models: ModelStates::default(),
+            speaker: SpeakerDownload::None,
             mic_blocked: false,
             mic_switch: None,
             waiting: VecDeque::new(),
             dialog_open: false,
             visible_bar: None,
             unsaved: None,
+            learned: VecDeque::new(),
             recording_trigger: None,
             recording_started: None,
             recording_seconds: 0,
@@ -469,6 +478,7 @@ impl AppPresenter {
                 return effects;
             }
             AppEvent::DictationUnsaved(entry) => self.handle_unsaved(entry, &mut effects),
+            AppEvent::WordLearned(word) => self.learned.push_back(word),
             AppEvent::UnsavedCopied => {
                 self.show_timed(BarState::Copied, CONFIRMATION_DURATION, &mut effects);
             }
@@ -553,6 +563,11 @@ impl AppPresenter {
             }
             // The window shows how far it is.
             AppEvent::ModelChosen(role) => effects.models = Some(Msg::Get(role)),
+            // The window alone shows it.
+            AppEvent::SpeakerDownload(now) => {
+                self.speaker = now;
+                return effects;
+            }
             AppEvent::ProcessorTooOld => {
                 self.engine_available = false;
                 self.starting = false;
@@ -601,9 +616,20 @@ impl AppPresenter {
             }
         }
 
+        self.tell_learned(&mut effects);
         effects.dialog = self.next_dialog();
         self.refresh_tray(&mut effects);
         effects
+    }
+
+    /// One learned word at a time, and never in the place of a dictation or a message.
+    fn tell_learned(&mut self, effects: &mut PresenterEffects) {
+        if self.visible_bar.is_none()
+            && !self.is_session_in_progress()
+            && let Some(word) = self.learned.pop_front()
+        {
+            self.show_timed(BarState::Learned(word), NOTICE_DURATION, effects);
+        }
     }
 
     fn handle_models(&mut self, news: News, no_microphone: bool, effects: &mut PresenterEffects) {
@@ -710,13 +736,16 @@ impl AppPresenter {
         start_at_sign_in: bool,
         update: UpdateState,
     ) -> HostState {
-        HostState::new(
-            &self.tray_context(),
-            &self.hotkey_label,
-            settings,
-            start_at_sign_in,
-            update,
-        )
+        HostState {
+            speaker: self.speaker.clone(),
+            ..HostState::new(
+                &self.tray_context(),
+                &self.hotkey_label,
+                settings,
+                start_at_sign_in,
+                update,
+            )
+        }
     }
 
     fn tray_context(&self) -> TrayStatusContext {

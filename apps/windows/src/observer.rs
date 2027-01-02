@@ -2,11 +2,12 @@
 //! plus deferred signal flags shared between `tray_wnd_proc` and the outer loop.
 
 use crate::level::LevelRateLimiter;
+use crate::model_setup::SpeakerDownload;
 use crate::presenter::AppEvent;
 use crate::tray_model::TrayMenuTrigger;
 use inflect_core::{
     AudioLevel, DownloadProgress, EngineObserver, EngineStatus, HistoryEntry, InflectError,
-    RecordingCue, RecordingSoundEvent, RecordingSounds,
+    LearnedWord, RecordingCue, RecordingSoundEvent, RecordingSounds,
 };
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -135,6 +136,8 @@ pub struct WindowObserver {
     was_recording: AtomicBool,
     dictating: Arc<AtomicBool>,
     level_limiter: Mutex<LevelRateLimiter>,
+    /// What was told last of the speaker model.
+    speaker: Mutex<SpeakerDownload>,
     /// Locked on the engine's observer thread only.
     sounds: Mutex<RecordingSounds>,
     /// `Settings::sounds`. The window thread sets it without waiting for the observer thread.
@@ -156,6 +159,7 @@ impl WindowObserver {
             was_recording: AtomicBool::new(false),
             dictating: Arc::default(),
             level_limiter: Mutex::new(LevelRateLimiter::new()),
+            speaker: Mutex::default(),
             sounds: Mutex::new(RecordingSounds::default()),
             sounds_enabled: AtomicBool::new(sounds_enabled),
             play: Box::new(play),
@@ -258,7 +262,28 @@ impl EngineObserver for WindowObserver {
         });
     }
 
-    fn on_download_progress(&self, _progress: DownloadProgress) {}
+    fn on_word_learned(&self, word: LearnedWord) {
+        self.mailbox.push(QueuedEvent {
+            event: AppEvent::WordLearned(word),
+            at: (self.now)(),
+        });
+    }
+
+    /// The window thread downloads the other models itself.
+    fn on_download_progress(&self, progress: DownloadProgress) {
+        let Some(now) = SpeakerDownload::of(&progress) else {
+            return;
+        };
+        let mut last = self.speaker.lock().unwrap_or_else(|e| e.into_inner());
+        // Each piece that comes is told, and the window shows whole percents.
+        if *last != now {
+            last.clone_from(&now);
+            self.mailbox.push(QueuedEvent {
+                event: AppEvent::SpeakerDownload(now),
+                at: (self.now)(),
+            });
+        }
+    }
 
     fn on_error(&self, error: InflectError) {
         self.mailbox.push(QueuedEvent {
@@ -375,10 +400,11 @@ impl HostSignals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model_setup::ModelState;
     use crate::tray_model::{TrayAsk, TrayMenuTrigger, TrayTriggerSource};
     use inflect_core::{
-        AudioLevel, EngineObserver, EngineStatus, HistoryId, HistoryStatus, ModeId, ModelId,
-        RecordingTrigger, Timings,
+        AudioLevel, DownloadPhase, EngineObserver, EngineStatus, HistoryId, HistoryStatus, ModeId,
+        ModelId, RecordingTrigger, SPEAKER_MODEL, Timings,
     };
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -400,6 +426,7 @@ mod tests {
     //    nothing holds loses its last copy.
     // 7. WindowObserver does not tell the sound rules about the first audio, a release or a
     //    cancel, or does not apply the sounds switch at once.
+    // 9. Every piece of the speaker model's download wakes the window, or another model's does.
     // 8. Setting the sounds switch on the window thread waits for the observer thread.
 
     fn silent_observer(mailbox: &Arc<UiMailbox>) -> WindowObserver {
@@ -414,6 +441,47 @@ mod tests {
     const RECORDING: EngineStatus = EngineStatus::Recording {
         trigger: RecordingTrigger::Hold,
     };
+
+    #[test]
+    fn only_news_of_the_speaker_models_download_reaches_the_window() {
+        let mailbox = Arc::new(UiMailbox::with_waker(|_| true));
+        let observer = silent_observer(&mailbox);
+        let tell = |id: &str, bytes, phase| {
+            observer.on_download_progress(DownloadProgress {
+                model_id: ModelId::new(id),
+                downloaded_bytes: bytes,
+                total_bytes: Some(1_000),
+                phase,
+            });
+        };
+        tell("another", 500, DownloadPhase::Downloading);
+        for bytes in [100, 101, 109, 110] {
+            tell(SPEAKER_MODEL, bytes, DownloadPhase::Downloading);
+        }
+        let message = "no internet".to_owned();
+        tell(SPEAKER_MODEL, 0, DownloadPhase::Failed { message });
+        let message = "cancelled".to_owned();
+        tell(SPEAKER_MODEL, 0, DownloadPhase::Failed { message });
+        let mut told = VecDeque::new();
+        mailbox.drain_into(&mut told);
+        let told: Vec<_> = told
+            .into_iter()
+            .map(|it| match it.event {
+                AppEvent::SpeakerDownload(now) => now,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        let share = |share| SpeakerDownload::Runs(ModelState::Downloading(Some(share)));
+        assert_eq!(
+            told,
+            [
+                share(10),
+                share(11),
+                SpeakerDownload::Failed("no internet".to_owned()),
+                SpeakerDownload::None,
+            ]
+        );
+    }
 
     #[test]
     fn mailbox_coalesces_wakes_recovers_failed_post_and_stops_on_close() {

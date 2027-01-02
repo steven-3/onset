@@ -2298,7 +2298,7 @@ def step_6c_onset_dictation(
         if cancel_cues != ["start", "stop"]:
             failures.append(f"{label}: cancelled dictation expected cues=['start', 'stop'], got {cancel_cues}")
 
-        # Parts of the Settings page: 6-8 its tabs. In General 14 is "Write for the app" and 19
+        # Parts of the Settings page: 6-8 its tabs. In General 18 is "Write for the app" and 25
         # "Play sounds", in Privacy 11 is "Unload after". A row added above them moves them on.
         #
         # 2) Flip sounds off right away and run a dictation in raw mode.
@@ -2307,7 +2307,7 @@ def step_6c_onset_dictation(
         #    whenever the hook thread also received RIDEV_INPUTSINK WM_INPUT (reproducible in a
         #    standalone C program without Onset).
         window.open(5)
-        window.press(19)
+        window.press(25)
         if wait_setting("sounds == False", lambda s: s.get("sounds") is False) is None:
             failures.append(f"{label}: turning sounds off did not save sounds=false")
         window.close()
@@ -2341,7 +2341,7 @@ def step_6c_onset_dictation(
                 failures.append(f"{label}: sounds-off dictation logged cues={silent_cues} (expected none)")
 
         window.open(5)
-        window.press(19)
+        window.press(25)
         if wait_setting("sounds == True", lambda s: s.get("sounds") is True) is None:
             failures.append(f"{label}: turning sounds back on did not save sounds=true")
         window.close()
@@ -2387,7 +2387,7 @@ def step_6c_onset_dictation(
         window.open(5)
         for on in (False, True):
             word = "on" if on else "off"
-            window.press(14)
+            window.press(18)
             saved = wait_setting(
                 f"app_styles.enabled == {on}", lambda s: s.get("app_styles", {}).get("enabled") is on
             )
