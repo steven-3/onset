@@ -232,6 +232,12 @@ impl Said<'_, '_> {
         {
             cue.end += 3;
         }
+        // "Oh no, my God, the whole stadium went silent": a shock, and nothing takes the place of anything.
+        if self.word(cue.end) == "my"
+            && matches!(self.word(cue.end + 1), "god" | "goodness" | "gosh" | "lord")
+        {
+            return None;
+        }
         // "On Monday, or no, better on Tuesday" says which one is right with one word more.
         let sets_apart = matches!(self.word(cue.end), "rather" | "better")
             && self.goes_on(cue.end - 1)

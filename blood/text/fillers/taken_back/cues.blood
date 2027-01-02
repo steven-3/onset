@@ -100,6 +100,8 @@ pub fn cue(s: onset.text.fillers.tokens.Said, at: u64) -> Option<Cue> {
         && s.word(whole.end + 2) == "what" && s.stops(whole.end + 2) && !s.ends(whole.end - 1) {
         whole.end += 3
     }
+    // "Oh no, my God, the whole stadium went silent": a shock, and nothing takes the place of anything.
+    if s.word(whole.end) == "my" && s.word(whole.end + 1) is "god" | "goodness" | "gosh" | "lord" { return .None }
     // "On Monday, or no, better on Tuesday" says which one is right with one word more.
     if whole.force == .Strong && s.word(whole.end) is "rather" | "better" && s.goes_on(whole.end - 1) && !s.stops(whole.end)
         && thing_or_phrase(s, whole.end + 1) {
