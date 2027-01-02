@@ -1328,3 +1328,34 @@ fn write_only_my_voice_says_what_it_needs_and_how_far_that_is() {
     assert!(all_words(&page).contains("Does not work with"));
     assert!(!page.item("own_voice").unwrap().enabled);
 }
+
+#[test]
+fn fix_my_slips_offers_the_connected_services_and_is_off_at_first() {
+    let mut model = on(Page::Settings);
+    let page = shown(&model);
+    assert!(all_words(&page).contains("only when you seem to correct yourself"));
+    let Some(Act::Menu(lines)) = page.item("fix_slips").unwrap().act.clone() else {
+        panic!("no menu");
+    };
+    let set = |id: Option<&str>| {
+        Some(Msg::set(SettingChange {
+            id: "fix_slips",
+            value: SettingValue::ListItem(id.map(str::to_owned)),
+        }))
+    };
+    let lines: Vec<_> = lines
+        .into_iter()
+        .map(|it| (it.label, it.chosen, it.msg))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("Off".to_owned(), true, set(None)),
+            ("Ollama".to_owned(), false, set(Some("ollama"))),
+        ]
+    );
+
+    model.host.settings.providers.clear();
+    press(&mut model, "fix_slips");
+    assert_eq!(model.page, Page::Models, "where a service is connected");
+}

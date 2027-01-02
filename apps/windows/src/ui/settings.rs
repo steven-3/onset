@@ -7,14 +7,16 @@ use super::host::WindowCommand;
 use super::kit::{
     Kind, button, group, menu_button, page, paragraph, segments, setting_row, switch,
 };
-use super::model::{Model, Msg, PAGE_SCROLL, SettingsTab};
+use super::model::{Model, Msg, PAGE_SCROLL, Page, SettingsTab};
 use super::models::{how_far, in_use, labelled_button};
 use super::node::{MenuLine, Node, Pad, Role, Says};
 use crate::model_setup::SpeakerDownload;
 use crate::settings_menu::{LAUNCH_AT_LOGIN_ID, SettingChange, setting_choices};
 use crate::tray_model::windows_hotkey_label;
 use crate::update_model::update_line;
-use inflect_core::copy::{CANCEL, MODEL_DOWNLOAD, PAGE_SETTINGS, TRY_AGAIN, own_voice_about};
+use inflect_core::copy::{
+    CANCEL, MODEL_DOWNLOAD, PAGE_SETTINGS, SERVICE_CONNECT_ONE, TRY_AGAIN, own_voice_about,
+};
 use inflect_core::tokens::{colors, space};
 use inflect_core::{
     BuildInfo, ModelKind, SettingDescriptor, SettingGroup, SettingKind, SettingPlatform,
@@ -28,6 +30,7 @@ const SHORT_CHOICE: usize = 16;
 pub(super) const ON_OTHER_PAGES: [&str; 2] = ["mode", "speech_model"];
 
 const OWN_VOICE_ID: &str = "own_voice";
+const FIX_SLIPS_ID: &str = "fix_slips";
 
 const SOURCE_PAGE: &str = "https://github.com/steven-3/onset";
 const ISSUES_PAGE: &str = "https://github.com/steven-3/onset/issues";
@@ -99,8 +102,10 @@ pub(super) fn groups(model: &Model, descriptors: &[SettingDescriptor]) -> Vec<No
 /// The row of one setting.
 pub fn setting(model: &Model, desc: &SettingDescriptor) -> Option<Node> {
     let value = get_setting(&model.host.settings, desc.id).ok()?;
-    if desc.id == OWN_VOICE_ID {
-        return Some(own_voice(model, desc));
+    match desc.id {
+        OWN_VOICE_ID => return Some(own_voice(model, desc)),
+        FIX_SLIPS_ID if !has_service(model) => return Some(fix_slips_needs_service(model, desc)),
+        _ => {}
     }
     let help = desc.help_on(SettingPlatform::Windows);
     Some(setting_row(
@@ -167,6 +172,25 @@ fn own_voice(model: &Model, desc: &SettingDescriptor) -> Node {
             }),
         ]),
     }
+}
+
+fn has_service(model: &Model) -> bool {
+    let settings = &model.host.settings;
+    let mut providers = settings.providers.iter();
+    providers.any(|it| settings.is_a_service(&it.id))
+}
+
+/// "Fix my slips" while no service is connected, with the way to the page that connects one.
+fn fix_slips_needs_service(model: &Model, desc: &SettingDescriptor) -> Node {
+    let connect = button(
+        desc.id,
+        Kind::Other,
+        None,
+        SERVICE_CONNECT_ONE,
+        Msg::Go(Page::Models),
+    )
+    .enabled(model.host.editable);
+    setting_row(desc.label, Some(desc.help), Some(connect))
 }
 
 fn control(model: &Model, desc: &SettingDescriptor, value: SettingValue, help: &str) -> Node {

@@ -334,8 +334,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: onset.core.copy.FIX_SLIPS_ABOUT.clone()
             kind: .PlatformList { source: .Services, nullable: true }
             default_value: .ListItem(if defaults.fix_slips is .Some(id) { .Some(id.text.clone()) } else { .None })
-            // The engine does it on every desktop. Only the Mac has the control so far.
-            platforms: [.MacOs]
+            platforms: [.MacOs, .Windows]
         },
         SettingDescriptor {
             id: "learn_from_edits"

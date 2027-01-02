@@ -405,8 +405,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
                 nullable: true,
             },
             default: SettingValue::ListItem(defaults.fix_slips.map(|id| id.0)),
-            // The engine does it on every desktop. Only the Mac has the control so far.
-            platforms: &[SettingPlatform::MacOs],
+            platforms: &[SettingPlatform::MacOs, SettingPlatform::Windows],
         },
         SettingDescriptor {
             id: "learn_from_edits",
