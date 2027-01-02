@@ -245,9 +245,13 @@ impl NativeSttEngine {
         let (loaded, config) = (Arc::clone(&self.voice_model), self.config.clone());
         let _ = thread::Builder::new()
             .name("inflect-stt-voices".to_owned())
-            .spawn(move || match VoiceModel::load(&path, &config) {
-                Ok(model) => drop(loaded.set(model)),
-                Err(err) => eprintln!("inflect-stt: no speaker model: {err}"),
+            .spawn(move || {
+                #[cfg(windows)]
+                inflect_core::windows_helper::work_behind_the_others();
+                match VoiceModel::load(&path, &config) {
+                    Ok(model) => drop(loaded.set(model)),
+                    Err(err) => eprintln!("inflect-stt: no speaker model: {err}"),
+                }
             });
     }
 

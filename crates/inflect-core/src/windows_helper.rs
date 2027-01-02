@@ -29,9 +29,10 @@ use windows_sys::Win32::System::JobObjects::{
 };
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, GetCurrentProcess, OpenProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, PROCESS_TERMINATE,
-    ProcessPowerThrottling, SetProcessInformation, TerminateProcess,
+    CREATE_NO_WINDOW, GetCurrentProcess, GetCurrentThread, OpenProcess,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_TERMINATE, ProcessPowerThrottling,
+    SetProcessInformation, SetThreadPriority, THREAD_PRIORITY_LOWEST, TerminateProcess,
 };
 
 /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION`.
@@ -259,6 +260,15 @@ pub fn cancel_pending_io(handle: usize) {
     // pending is left as it is.
     unsafe {
         CancelIoEx(handle as HANDLE, ptr::null());
+    }
+}
+
+/// Lets every other thread go before this one.
+#[cfg(windows)]
+pub fn work_behind_the_others() {
+    // SAFETY: the handle stands for the calling thread and needs no closing.
+    unsafe {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     }
 }
 

@@ -1,6 +1,6 @@
 use crate::first_run::{Dialog, Microphone, PROCESSOR_TOO_OLD, problem_line};
 use crate::level::LevelRateLimiter;
-use crate::model_setup::{ModelRole, ModelState, ModelStates, Msg, News, Problem};
+use crate::model_setup::{ModelRole, ModelState, ModelStates, Msg, News, Problem, SpeakerDownload};
 use crate::settings_menu::MenuSettings;
 use crate::tray_model::{
     TrayConfirmation, TraySnapshot, TrayStatusContext, build_tray_snapshot, mic_is_off,
@@ -161,6 +161,8 @@ pub enum AppEvent {
         /// For `News::Welcome`: this PC has none.
         no_microphone: bool,
     },
+    /// How far the speaker model is.
+    SpeakerDownload(SpeakerDownload),
     /// A model's download was chosen in the window.
     ModelChosen(ModelRole),
     /// This PC cannot run Onset. The engine was not started.
@@ -257,6 +259,7 @@ pub struct AppPresenter {
     /// Latest mode list and active mode for the tray menu.
     menu_settings: MenuSettings,
     models: ModelStates,
+    speaker: SpeakerDownload,
     /// Windows refused the microphone when the last dictation opened it, though its settings
     /// allow it.
     mic_blocked: bool,
@@ -328,6 +331,7 @@ impl Default for AppPresenter {
             installing: false,
             menu_settings: MenuSettings::default(),
             models: ModelStates::default(),
+            speaker: SpeakerDownload::None,
             mic_blocked: false,
             mic_switch: None,
             waiting: VecDeque::new(),
@@ -553,6 +557,11 @@ impl AppPresenter {
             }
             // The window shows how far it is.
             AppEvent::ModelChosen(role) => effects.models = Some(Msg::Get(role)),
+            // The window alone shows it.
+            AppEvent::SpeakerDownload(now) => {
+                self.speaker = now;
+                return effects;
+            }
             AppEvent::ProcessorTooOld => {
                 self.engine_available = false;
                 self.starting = false;
@@ -710,13 +719,16 @@ impl AppPresenter {
         start_at_sign_in: bool,
         update: UpdateState,
     ) -> HostState {
-        HostState::new(
-            &self.tray_context(),
-            &self.hotkey_label,
-            settings,
-            start_at_sign_in,
-            update,
-        )
+        HostState {
+            speaker: self.speaker.clone(),
+            ..HostState::new(
+                &self.tray_context(),
+                &self.hotkey_label,
+                settings,
+                start_at_sign_in,
+                update,
+            )
+        }
     }
 
     fn tray_context(&self) -> TrayStatusContext {

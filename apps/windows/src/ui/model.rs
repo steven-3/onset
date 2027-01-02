@@ -394,7 +394,8 @@ impl Model {
                 // How long dictations are kept decides what History has.
                 let same_history = host.settings.history == self.host.settings.history;
                 // A model that has just come is one more to choose from.
-                let model_came = host.models.came_since(&self.host.models);
+                let model_came = host.models.came_since(&self.host.models)
+                    || (self.host.speaker.runs() && !host.speaker.runs());
                 self.host = *host;
                 let mut effects = Vec::new();
                 if !same_history {

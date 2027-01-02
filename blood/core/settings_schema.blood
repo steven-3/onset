@@ -374,8 +374,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: onset.core.copy.OWN_VOICE_ABOUT.clone()
             kind: .Switch
             default_value: .Bool(defaults.own_voice)
-            // The speech helper can do it on Windows too, where nobody has tried it yet.
-            platforms: [.MacOs]
+            platforms: [.MacOs, .Windows]
         },
         SettingDescriptor {
             id: "mic_device"

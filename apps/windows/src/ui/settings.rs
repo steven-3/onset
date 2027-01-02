@@ -1,18 +1,24 @@
 //! Settings, drawn from the engine's list of settings (`setting_descriptors`): one that is added
 //! there shows up here by itself, with its own words and the control its type takes.
 
+use super::canvas::Type;
 use super::frame::notices;
 use super::host::WindowCommand;
-use super::kit::{Kind, button, group, menu_button, page, segments, setting_row, switch};
+use super::kit::{
+    Kind, button, group, menu_button, page, paragraph, segments, setting_row, switch,
+};
 use super::model::{Model, Msg, PAGE_SCROLL, SettingsTab};
-use super::node::{MenuLine, Node};
+use super::models::{how_far, in_use, labelled_button};
+use super::node::{MenuLine, Node, Pad, Role, Says};
+use crate::model_setup::SpeakerDownload;
 use crate::settings_menu::{LAUNCH_AT_LOGIN_ID, SettingChange, setting_choices};
 use crate::tray_model::windows_hotkey_label;
 use crate::update_model::update_line;
-use inflect_core::copy::PAGE_SETTINGS;
+use inflect_core::copy::{CANCEL, MODEL_DOWNLOAD, PAGE_SETTINGS, TRY_AGAIN, own_voice_about};
+use inflect_core::tokens::{colors, space};
 use inflect_core::{
-    BuildInfo, SettingDescriptor, SettingGroup, SettingKind, SettingPlatform, SettingValue,
-    get_setting, setting_descriptors,
+    BuildInfo, ModelKind, SettingDescriptor, SettingGroup, SettingKind, SettingPlatform,
+    SettingValue, get_setting, setting_descriptors,
 };
 
 /// The most letters a choice may have to stand beside the others. Longer ones go into a menu.
@@ -20,6 +26,8 @@ const SHORT_CHOICE: usize = 16;
 
 /// Settings that a page of their own changes: a row of Modes and a row of Models.
 pub(super) const ON_OTHER_PAGES: [&str; 2] = ["mode", "speech_model"];
+
+const OWN_VOICE_ID: &str = "own_voice";
 
 const SOURCE_PAGE: &str = "https://github.com/steven-3/onset";
 const ISSUES_PAGE: &str = "https://github.com/steven-3/onset/issues";
@@ -91,12 +99,74 @@ pub(super) fn groups(model: &Model, descriptors: &[SettingDescriptor]) -> Vec<No
 /// The row of one setting.
 pub fn setting(model: &Model, desc: &SettingDescriptor) -> Option<Node> {
     let value = get_setting(&model.host.settings, desc.id).ok()?;
+    if desc.id == OWN_VOICE_ID {
+        return Some(own_voice(model, desc));
+    }
     let help = desc.help_on(SettingPlatform::Windows);
     Some(setting_row(
         desc.label,
         (!desc.label_is_enough()).then_some(help),
         Some(control(model, desc, value, help)),
     ))
+}
+
+/// "Write only my voice" needs a model of its own, which comes when it is turned on.
+fn own_voice(model: &Model, desc: &SettingDescriptor) -> Node {
+    let host = &model.host;
+    let wanted = host.settings.own_voice;
+    let here = model.has_model(ModelKind::Speaker);
+    let speech = in_use(model, ModelKind::Speech);
+    let speech = speech.map(|it| (it.name.as_str(), it.capabilities));
+    let (help, available) = own_voice_about(wanted, speech, here);
+    let on = available && wanted;
+    let change = Msg::set(SettingChange {
+        id: OWN_VOICE_ID,
+        value: SettingValue::Bool(!on),
+    });
+    let toggle = switch(desc.id, on, desc.label, &help, change).enabled(available && host.editable);
+    let speaker = model
+        .catalog
+        .iter()
+        .find(|it| it.kind == ModelKind::Speaker)
+        .filter(|_| on && !here);
+    let Some(speaker) = speaker else {
+        return setting_row(desc.label, Some(&help), Some(toggle));
+    };
+    let (label, command) = match &host.speaker {
+        SpeakerDownload::Runs(_) => (CANCEL, WindowCommand::CancelSpeaker),
+        SpeakerDownload::Failed(_) => (TRY_AGAIN, WindowCommand::DownloadSpeaker),
+        SpeakerDownload::None => (MODEL_DOWNLOAD, WindowCommand::DownloadSpeaker),
+    };
+    let get = labelled_button(
+        "speaker-model".to_owned(),
+        Kind::Other,
+        None,
+        label,
+        speaker,
+        Msg::Ask(command),
+    )
+    .enabled(host.editable);
+    let controls = Node::row(vec![get, toggle]).gap(space::SMALL);
+    let row = setting_row(desc.label, Some(&help), Some(controls));
+    match &host.speaker {
+        SpeakerDownload::None => row,
+        SpeakerDownload::Runs(state) => Node::column(vec![row, how_far(speaker, *state)]),
+        SpeakerDownload::Failed(why) => Node::column(vec![
+            row,
+            Node::row(vec![
+                paragraph(why, Type::Help, colors::DANGER)
+                    .fill()
+                    .says(Says::new(Role::Words, why)),
+            ])
+            .fill()
+            .pads(Pad {
+                left: space::INSET,
+                top: 0.0,
+                right: space::INSET,
+                bottom: space::ROW,
+            }),
+        ]),
+    }
 }
 
 fn control(model: &Model, desc: &SettingDescriptor, value: SettingValue, help: &str) -> Node {

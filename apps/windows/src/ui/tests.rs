@@ -14,7 +14,7 @@ use super::paint::{Still, paint};
 use super::services::{KEY_FIELD, MODEL_FIELD, ServiceMsg, URL_FIELD, Verdict};
 use super::vocabulary::{HEARD_AS_FIELD, SPELLING_FIELD, WORD_SEARCH_FIELD, WordMsg};
 use super::{Clock, settings, view};
-use crate::model_setup::{ModelRole, ModelState, ModelStates, Problem};
+use crate::model_setup::{ModelRole, ModelState, ModelStates, Problem, SpeakerDownload};
 use crate::settings_menu::{MenuLists, MenuSettings, SettingChange};
 use crate::tray_model::{TrayCommand, TrayStatusContext};
 use crate::update_model::UpdateState;
@@ -1259,4 +1259,72 @@ fn a_closed_dictation_is_copied_from_its_row_and_an_opened_secret_closes_again()
     press(&mut model, "page.Settings");
     press(&mut model, "page.History");
     assert!(!all_words(&shown(&model)).contains("hunter"));
+}
+
+#[test]
+fn write_only_my_voice_says_what_it_needs_and_how_far_that_is() {
+    let speaker = |model: &Model| {
+        let mut of_catalog = model.catalog.iter();
+        of_catalog
+            .find(|it| it.kind == ModelKind::Speaker)
+            .unwrap()
+            .clone()
+    };
+    let mut model = on(Page::Settings);
+    let page = shown(&model);
+    assert!(all_words(&page).contains("108 MB"), "the size comes first");
+    assert!(page.item("speaker-model").is_none());
+    let set = |on| {
+        [Effect::Ask(WindowCommand::Set(SettingChange {
+            id: "own_voice",
+            value: SettingValue::Bool(on),
+        }))]
+    };
+    assert_eq!(press(&mut model, "own_voice"), set(true));
+
+    model.host.settings.own_voice = true;
+    model.host.speaker = SpeakerDownload::Runs(ModelState::Downloading(Some(43)));
+    let words = all_words(&shown(&model));
+    assert!(words.contains("43%") && words.contains("Everybody is written down"));
+    assert_eq!(
+        press(&mut model, "speaker-model"),
+        [Effect::Ask(WindowCommand::CancelSpeaker)]
+    );
+    for (state, said) in [
+        (SpeakerDownload::None, "Download"),
+        (SpeakerDownload::Failed("no answer came".to_owned()), "Try"),
+    ] {
+        model.host.speaker = state.clone();
+        let words = all_words(&shown(&model));
+        assert!(words.contains(said));
+        let failed = matches!(state, SpeakerDownload::Failed(_));
+        assert_eq!(words.contains("no answer came"), failed);
+        assert_eq!(
+            press(&mut model, "speaker-model"),
+            [Effect::Ask(WindowCommand::DownloadSpeaker)]
+        );
+    }
+
+    // It came, and the window reads the folder again.
+    let mut host = model.host.clone();
+    model.host.speaker = SpeakerDownload::Runs(ModelState::Checking);
+    host.speaker = SpeakerDownload::None;
+    assert_eq!(model.update(Msg::Host(Box::new(host))), [Effect::LoadLists]);
+    let mut here = model.installed.clone().unwrap();
+    here.push(installed(&speaker(&model)));
+    model.update(Msg::Lists(MenuLists::default(), Some(here.clone())));
+    assert!(shown(&model).item("speaker-model").is_none());
+    assert_eq!(press(&mut model, "own_voice"), set(false));
+
+    // A recognizer that cannot leave anybody out.
+    for it in here
+        .iter_mut()
+        .filter(|it| it.spec.kind == ModelKind::Speech)
+    {
+        it.spec.capabilities = Default::default();
+    }
+    model.update(Msg::Lists(MenuLists::default(), Some(here)));
+    let page = shown(&model);
+    assert!(all_words(&page).contains("Does not work with"));
+    assert!(!page.item("own_voice").unwrap().enabled);
 }

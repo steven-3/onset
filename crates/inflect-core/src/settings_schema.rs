@@ -445,8 +445,7 @@ pub fn setting_descriptors() -> Vec<SettingDescriptor> {
             help: OWN_VOICE_ABOUT,
             kind: SettingKind::Switch,
             default: SettingValue::Bool(defaults.own_voice),
-            // The speech helper can do it on Windows too, where nobody has tried it yet.
-            platforms: &[SettingPlatform::MacOs],
+            platforms: &[SettingPlatform::MacOs, SettingPlatform::Windows],
         },
         SettingDescriptor {
             id: "mic_device",

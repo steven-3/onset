@@ -8,13 +8,13 @@
 
 use inflect_core::{SttEngine, SttOptions};
 use inflect_stt::framing::DEFAULT_MAX_FRAME_BYTES;
-use inflect_stt::native::{NativeConfig, NativeSttEngine};
+use inflect_stt::native::{NativeBackend, NativeConfig, NativeSttEngine};
 use inflect_stt::protocol::{Request, Response, read_response, write_request};
 use std::io::{BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MODEL_FILE: &str = "cohere-transcribe-2.0-nano-Q8_0.gguf";
 const MS: usize = 16;
@@ -66,8 +66,13 @@ fn say(voice: &str, text: &str, level: f32) -> Vec<f32> {
 }
 
 fn engine(speech: &Path, voices: Option<PathBuf>) -> NativeSttEngine {
+    engine_on(NativeBackend::Auto, speech, voices)
+}
+
+fn engine_on(backend: NativeBackend, speech: &Path, voices: Option<PathBuf>) -> NativeSttEngine {
     let own_voice = voices.is_some();
     let mut engine = NativeSttEngine::with_config(NativeConfig {
+        backend,
         own_voice: voices,
         ..NativeConfig::default()
     });
@@ -162,6 +167,70 @@ fn somebody_across_the_room_is_not_written_down() {
             assert!(text.contains(word), "{word} is missing: {text}");
         }
     }
+}
+
+/// Dictates `sound` at the speed it was said, and measures the release.
+fn dictated(engine: &mut NativeSttEngine, sound: &[f32]) -> (String, Duration) {
+    let mut stream = engine.start_stream(&SttOptions::default()).unwrap();
+    let began = Instant::now();
+    for (at, part) in sound.chunks(480).enumerate() {
+        let due = Duration::from_millis(30 * at as u64);
+        std::thread::sleep(due.saturating_sub(began.elapsed()));
+        stream.feed(part).unwrap();
+    }
+    let released = Instant::now();
+    let text = stream.finish().unwrap().text.to_lowercase();
+    let took = released.elapsed();
+    println!("{took:?} {text}");
+    (text, took)
+}
+
+/// As on a PC without a graphics chip that Onset can use: the speaker model works while the user
+/// talks, and the release waits for none of it.
+#[test]
+#[ignore = "needs two models"]
+fn on_a_processor_the_release_does_not_wait_for_who_speaks() {
+    let (speech, voices) = models();
+    let quiet = vec![0.0; 600 * MS];
+    let cpu = NativeBackend::Cpu;
+    let mut everybody = engine_on(cpu, &speech, None);
+    let mut user = engine_on(cpu, &speech, Some(voices));
+    for text in [
+        "The first draft of the plan is ready for everybody to read today.",
+        "We can look at all of the open questions together tomorrow morning.",
+    ] {
+        dictated(&mut user, &say(USER, text, -26.0));
+        let asked = Instant::now();
+        while user.learned_voice().is_none() {
+            assert!(asked.elapsed() < Duration::from_secs(10), "nothing learned");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let first = say(USER, "Please move the meeting to Thursday.", -26.0);
+    let other = say(OTHER, "The kitchen window was open all night.", -42.0);
+    let last = say(
+        USER,
+        "Then send everybody the new calendar entry, and ask them to bring their notes.",
+        -26.0,
+    );
+    let sound = [&quiet[..], &first, &quiet, &other, &quiet, &last].concat();
+    let mut with = Vec::new();
+    let mut without = Vec::new();
+    for _ in 0..3 {
+        let (text, took) = dictated(&mut user, &sound);
+        for word in ["thursday", "send", "calendar", "notes"] {
+            assert!(text.contains(word), "{word} is missing: {text}");
+        }
+        assert!(!text.contains("kitchen"), "{text}");
+        with.push(took);
+        without.push(dictated(&mut everybody, &sound).1);
+    }
+    with.sort();
+    without.sort();
+    assert!(
+        with[1] <= without[1] + Duration::from_millis(60),
+        "{with:?} against {without:?}"
+    );
 }
 
 /// How a helper is made to leave.
