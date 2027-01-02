@@ -1,6 +1,8 @@
 mod format;
+mod heard;
 
 pub use format::format_log_event;
+pub use heard::{Heard, heard};
 
 use inflect_core::{
     CancelReason, DiagnosticsProcess, DictationOutcome, FailureReason, HotkeyArmState,
@@ -219,6 +221,14 @@ pub struct SecretFieldLogPayload {
 }
 
 /// What made a dictation: the version, the microphone, the speech model and the language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeardLogPayload {
+    pub at_ms: u64,
+    pub session: u64,
+    pub sound: Heard,
+    pub own_voice: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct MadeLogPayload {
     pub at_ms: u64,
@@ -284,6 +294,9 @@ pub enum LogEvent {
         stt_ms: u32,
         char_count: u32,
     },
+    /// How much sound a dictation had, and what of its end was not taken for a voice. Numbers
+    /// alone, to tell words that were missed from silence and from a microphone that sent nothing.
+    DictationHeard(Box<HeardLogPayload>),
     DictationPolished {
         at_ms: u64,
         session: u64,

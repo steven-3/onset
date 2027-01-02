@@ -1,4 +1,4 @@
-use super::{LogEvent, ModelLoadKind};
+use super::{HeardLogPayload, LogEvent, ModelLoadKind};
 use inflect_core::{CancelReason, DictationOutcome, FailureReason, RecordingTrigger, Style};
 use std::fmt::Write as _;
 
@@ -143,6 +143,20 @@ pub fn format_log_event(event: &LogEvent, out: &mut String) {
             let _ = write!(
                 out,
                 " event=dictation.transcribed session={session} audio_ms={audio_ms} stt_ms={stt_ms} char_count={char_count}"
+            );
+        }
+        LogEvent::DictationHeard(payload) => {
+            let HeardLogPayload {
+                at_ms,
+                session,
+                sound,
+                own_voice,
+            } = payload.as_ref();
+            write_ts(out, *at_ms);
+            let _ = write!(
+                out,
+                " event=dictation.heard session={session} recorded_ms={} unheard_end_ms={} end_db={} voice_db={} quiet_db={} own_voice={own_voice}",
+                sound.recorded_ms, sound.end_ms, sound.end_db, sound.voice_db, sound.quiet_db
             );
         }
         LogEvent::DictationPolished {

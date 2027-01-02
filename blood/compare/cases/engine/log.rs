@@ -74,6 +74,11 @@ fn event(told: &Told) -> LogEvent {
         "DictationFirstAudio" => LogEvent::DictationFirstAudio { at_ms, session: f.get("session"), key_down_to_first_sample_ms: f.get("key_down_to_first_sample_ms") },
         "DictationReleased" => LogEvent::DictationReleased { at_ms, session: f.get("session") },
         "DictationTranscribed" => LogEvent::DictationTranscribed { at_ms, session: f.get("session"), audio_ms: f.get("audio_ms"), stt_ms: f.get("stt_ms"), char_count: f.get("char_count") },
+        "DictationHeard" => {
+            let of = Fields(&fields["sound"]);
+            let sound = Heard { recorded_ms: of.get("recorded_ms"), end_ms: of.get("end_ms"), end_db: of.get("end_db"), voice_db: of.get("voice_db"), quiet_db: of.get("quiet_db") };
+            LogEvent::DictationHeard(Box::new(HeardLogPayload { at_ms, session: f.get("session"), sound, own_voice: f.get("own_voice") }))
+        }
         "DictationPolished" => LogEvent::DictationPolished { at_ms, session: f.get("session"), polish_ms: f.get("polish_ms"), char_count: f.get("char_count") },
         "DictationStyle" => LogEvent::DictationStyle(Box::new(StyleLogPayload { at_ms, session: f.get("session"), style: f.get("style"), rule: f.get("rule"), mode: f.get("mode"), bundle_id: f.get("bundle_id") })),
         "DictationSecretField" => LogEvent::DictationSecretField(Box::new(SecretFieldLogPayload { at_ms, session: f.get("session"), moment: f.ours("moment"), field: f.field() })),
@@ -117,7 +122,7 @@ fn some_event(texts: &[String], random: &mut Random) -> Told {
     };
     let session = random.next() >> random.below(64);
     let kind = *random.pick(&["Speech", "Llm"]);
-    let event = match random.below(26) {
+    let event = match random.below(27) {
         0 => json!({"Readiness": {"trigger": ours, "readiness": {"microphone": random.pick(&["granted", "denied", "not_determined"]), "accessibility_trusted": random.one_in(2), "listen_event_access": random.one_in(2), "post_event_access": random.one_in(2), "secure_keyboard_input": random.one_in(2)}}}),
         1 => json!({"HotkeyTapCreated": {"tap_kind": random.pick(&["listen_only", "active"]), "binding": text(random)}}),
         2 => json!({"HotkeyTapFailed": {"reason": reason(random)}}),
@@ -157,6 +162,10 @@ fn some_event(texts: &[String], random: &mut Random) -> Told {
         22 => { let (id, n) = (text(random), json!(ms(random))); json!({"ModelLoaded": {"kind": kind, "model_id": maybe(id, random), "load_ms": maybe(n, random)}}) }
         23 => { let id = text(random); json!({"ModelLoadFailed": {"kind": kind, "model_id": maybe(id, random), "reason": reason(random)}}) }
         24 => { let id = text(random); json!({"ModelUnloaded": {"kind": kind, "model_id": maybe(id, random), "reason": ours}}) }
+        25 => {
+            let [a, b, c] = [0; 3].map(|_| -(random.below(121) as i64));
+            json!({"DictationHeard": {"session": session, "sound": {"recorded_ms": ms(random), "end_ms": ms(random), "end_db": a, "voice_db": b, "quiet_db": c}, "own_voice": random.one_in(2)}})
+        }
         _ => match random.below(3) {
             0 => json!({"ObserverError": {"reason": reason(random)}}),
             1 => json!({"HistoryError": {"reason": reason(random)}}),
